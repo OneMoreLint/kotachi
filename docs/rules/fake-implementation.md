@@ -1,8 +1,8 @@
 # fake-implementation
 
-**Profile:** experimental (opt-in: `--profile experimental` or `--only fake-implementation`) · **Category:** Dead & hollow layers
+**Profile:** experimental · **Category:** Dead & hollow layers
 
-On the corpus 2 of 2 labeled findings are true (95% Wilson [0.34, 1.00]). The default profile needs at
+On the corpus 2 of 2 labeled findings are true (95% Wilson [0.34, 1.00]). The `slop` profile needs at
 least 30.
 
 A function production reaches whose whole body is a constant, under a comment that calls it a

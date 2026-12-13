@@ -63,15 +63,15 @@ if [ -n "${SMOKE_OLD_JAVA_HOME:-}" ]; then
     echo "ok: old Java refused"
 fi
 
-# A real check: the unwired-code fixture with this repository's Gradle wrapper. The text
-# report must match the fixture's expected output byte for byte.
+# A real check: the unwired-code fixture with this repository's Gradle wrapper, run with only
+# its rule as FixtureTest runs it. The text report must match the expected output byte for byte.
 project="$work/project"
 cp -R "$repo/tests/fixtures/unwired-code/reported" "$project"
 cp "$repo/gradlew" "$project/"
 mkdir -p "$project/gradle"
 cp -R "$repo/gradle/wrapper" "$project/gradle/"
 set +e
-(cd "$project" && run check >"$work/out" 2>"$work/err")
+(cd "$project" && run check --only unwired-code >"$work/out" 2>"$work/err")
 code=$?
 set -e
 [ "$code" -eq 1 ] || { cat "$work/err" >&2; fail "check exited $code, expected 1"; }

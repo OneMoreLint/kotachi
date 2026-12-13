@@ -1,8 +1,8 @@
 # write-only-state
 
-**Profile:** experimental (opt-in: `--profile experimental` or `--only write-only-state`) · **Category:** State
+**Profile:** experimental · **Category:** State
 
-On the corpus 6 of 6 labeled findings are true (95% Wilson [0.61, 1.00]). The default profile needs at
+On the corpus 6 of 6 labeled findings are true (95% Wilson [0.61, 1.00]). The `slop` profile needs at
 least 30.
 
 A `var` the program assigns and never reads, tests included. Every assignment is dead work, and

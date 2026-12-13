@@ -1,8 +1,8 @@
 # inert-config-field
 
-**Profile:** experimental (opt-in: `--profile experimental` or `--only inert-config-field`) · **Category:** Dead & hollow layers
+**Profile:** experimental · **Category:** Dead & hollow layers
 
-On the corpus 3 of 3 labeled findings are true (95% Wilson [0.44, 1.00]). The default profile needs at
+On the corpus 3 of 3 labeled findings are true (95% Wilson [0.44, 1.00]). The `slop` profile needs at
 least 30.
 
 A setting users can give that changes nothing: a field of a configuration class, or an option of

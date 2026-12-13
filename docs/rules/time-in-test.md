@@ -1,8 +1,8 @@
 # time-in-test
 
-**Profile:** experimental (opt-in: `--profile experimental` or `--only time-in-test`) · **Category:** Tests
+**Profile:** experimental · **Category:** Tests
 
-On the corpus 33 of 52 labeled findings are true (precision 0.63, 95% Wilson [0.50, 0.75]); the default
+On the corpus 33 of 52 labeled findings are true (precision 0.63, 95% Wilson [0.50, 0.75]); the `slop`
 profile needs 0.80. The false ones wait for a clock kotachi cannot see, such as a database's `CURRENT_TIMESTAMP` or a file's modification time.
 
 Unit tests that depend on the real clock:

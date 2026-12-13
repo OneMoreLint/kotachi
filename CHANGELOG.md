@@ -6,6 +6,15 @@ All notable changes to `kotachi` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `suppress` in each JSON finding: the ready comment `// kotachi-ignore[<rule>]: <reason>`. The SARIF help
+  of every rule names it too.
+
+### Changed
+
+- Every rule runs by default, as in tsuka and korsai; `--profile slop` keeps the old default.
+
 ## [0.1.0] - 2026-12-13
 
 ### Added

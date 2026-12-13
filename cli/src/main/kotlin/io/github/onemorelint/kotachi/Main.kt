@@ -193,7 +193,7 @@ private fun useColor(mode: String): Boolean = when (mode) {
  * and `--ignore` replaces the file's `ignore`.
  */
 fun selectRules(options: Options, config: Config): List<String> {
-    val profile = options.profile ?: config.profile ?: Profile.SLOP.id
+    val profile = options.profile ?: config.profile ?: "all"
     if (profile != "all" && Profile.entries.none { it.id == profile }) {
         throw ToolError(
             "unknown profile `$profile`; profiles are ${Profile.entries.joinToString(", ") { it.id }} and all",

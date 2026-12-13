@@ -1,9 +1,9 @@
 # single-impl-abstraction
 
-**Profile:** experimental (opt-in: `--profile experimental` or `--only single-impl-abstraction`) · **Category:** Hollow layers
+**Profile:** experimental · **Category:** Hollow layers
 
 On the corpus 8 of 8 labeled findings are true, and 1 more is unsure (95% Wilson [0.68, 1.00]). The
-default profile needs at least 30.
+`slop` profile needs at least 30.
 
 An interface or abstract class with exactly one implementation, a class or object in the same
 Gradle project, and no test double. Every reader pays for the indirection; nothing uses it. Agents

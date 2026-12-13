@@ -61,7 +61,7 @@ private class CheckCommand : CoreCliktCommand(name = "kotachi check") {
         .path()
         .default(Path.of("."))
     private val format by option(help = "output format (default: text)").choice("text", "json", "sarif").default("text")
-    private val profile by option(metavar = "<profile>", help = "rule profile (default: slop)")
+    private val profile by option(metavar = "<profile>", help = "rule profile (default: all)")
     private val only by option(metavar = "<rule,...>", help = "run exactly these rules").commaList()
     private val ignore by option(metavar = "<rule,...>", help = "skip these rules").commaList()
     private val exclude by option(metavar = "<module,...>", help = "leave Gradle projects out, e.g. :legacy")
@@ -110,7 +110,7 @@ private fun epilog(): String {
         "  %-26s %-13s %s".format(rule.meta.name, rule.meta.profile.id, rule.meta.summary)
     }
     val profiles = Profile.entries.joinToString("\n") { "  %-13s %s".format(it.id, it.description) } +
-        "\n  %-13s %s".format("all", "every rule")
+        "\n  %-13s %s".format("all", "every rule (the default)")
     return """
         |profiles:
         |$profiles

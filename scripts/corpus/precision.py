@@ -4,7 +4,7 @@
     scripts/corpus/precision.py
 
 `unsure` and unlabeled rows are counted but left out of precision. A rule belongs in the
-default profile at a precision of 0.80 or more over at least 30 labeled findings (AGENTS.md).
+`slop` profile at a precision of 0.80 or more over at least 30 labeled findings (AGENTS.md).
 The 95% Wilson interval shows how far a small sample can be off; it is not the bar.
 """
 import csv

@@ -4,9 +4,9 @@ import io.github.onemorelint.kotachi.semantic.Pos
 import java.security.MessageDigest
 
 enum class Profile(val id: String, val description: String) {
-    SLOP("slop", "high-precision AI-slop rules (the default)"),
-    ARCHITECTURE("architecture", "opt-in architecture rules; disputable on idiomatic code"),
-    EXPERIMENTAL("experimental", "opt-in rules not yet shown to reach 80% precision on the corpus"),
+    SLOP("slop", "the most precise AI-slop rules"),
+    ARCHITECTURE("architecture", "package and file structure; disputable on idiomatic code"),
+    EXPERIMENTAL("experimental", "rules still being tuned below the slop profile's precision bar"),
 }
 
 enum class Severity(val id: String, val sarifLevel: String) {
@@ -30,6 +30,9 @@ data class RuleMeta(
 ) {
     val docsPath: String get() = "docs/rules/$name.md"
     val docsUrl: String get() = "$DOCS_BASE/$docsPath"
+
+    /** The comment that silences a finding of this rule, with the reason left to fill in. */
+    val suppression: String get() = "// kotachi-ignore[$name]: <reason>"
 }
 
 const val DOCS_BASE = "https://github.com/OneMoreLint/kotachi/blob/main"

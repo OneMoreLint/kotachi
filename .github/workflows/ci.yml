@@ -78,7 +78,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
       - name: Install kotachi from this commit
         run: ./gradlew :cli:installDist
-      # kotachi checks its own build with the default profile; any finding fails CI.
+      # kotachi checks its own build with every rule (the default); any finding fails CI.
       - name: kotachi check .
         run: cli/build/install/kotachi/bin/kotachi check .
       - name: Leaves the working tree untouched

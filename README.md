@@ -105,7 +105,7 @@ kotachi check path/to/build                            # or another one
 kotachi check . --only unwired-code,blocking-in-async  # run specific rules
 kotachi check . --ignore overwide-contract             # skip rules
 kotachi check . --exclude :legacy,:samples             # leave Gradle projects out
-kotachi check . --profile architecture                 # the opt-in architecture rules
+kotachi check . --profile slop                         # only the most precise rules
 kotachi check . --format json                          # structured output for CI and agents
 kotachi check . --format sarif > kotachi.sarif         # GitHub code scanning
 kotachi check . --write-baseline kotachi-baseline.json # adopt on an existing codebase
@@ -143,7 +143,7 @@ caller passes a value, or that a call three frames down blocks. kotachi sees the
 | **detekt** | Per-file smells, complexity, naming, style and potential bugs |
 | **kotachi** | Whole-program findings: unreachable code across modules, contracts wider than every call, blocking reached from coroutines, hollow abstractions, settings and state nothing reads, placeholder implementations |
 
-In the default profile, if a check can be written per file, kotachi leaves it to the compiler, ktlint or detekt.
+In `slop`, if a check can be written per file, kotachi leaves it to the compiler, ktlint or detekt.
 
 ### Core guarantees
 
@@ -163,7 +163,10 @@ In the default profile, if a check can be written per file, kotachi leaves it to
 
 ## Rules
 
-### `slop` (the default profile)
+Every rule belongs to a profile, and all of them run by default. `--profile slop` runs only the most
+precise rules; `architecture` and `experimental` hold the disputable ones and the ones still being tuned.
+
+### `slop` (`--profile slop`)
 
 | Category | Rule | What it catches |
 |---|---|---|
@@ -171,7 +174,7 @@ In the default profile, if a check can be written per file, kotachi leaves it to
 | **Overwide interfaces** | [`overwide-contract`](docs/rules/overwide-contract.md) | Nullable parameters of internal functions that no call, tests included, passes `null` or a nullable value to. |
 | **Async safety** | [`blocking-in-async`](docs/rules/blocking-in-async.md) | Suspend functions and coroutine bodies that reach a blocking JDK or library call, directly or up to four plain calls down, without `withContext(Dispatchers.IO)`. |
 
-### `architecture` (opt-in: `--profile architecture`)
+### `architecture` (`--profile architecture`)
 
 | Rule | What it catches |
 |---|---|
@@ -179,9 +182,9 @@ In the default profile, if a check can be written per file, kotachi leaves it to
 | [`long-file`](docs/rules/long-file.md) | Production files with more than 800 lines of code. |
 | [`wide-directory`](docs/rules/wide-directory.md) | Directories with more than 30 production Kotlin files directly inside; directories of modules never count. |
 
-### `experimental` (opt-in: `--profile experimental`)
+### `experimental` (`--profile experimental`)
 
-Rules that have not passed the bar for the default profile yet: precision of at least 0.80 over at least
+Rules that have not passed the bar for `slop` yet: precision of at least 0.80 over at least
 30 labeled findings.
 
 | Rule | What it catches |
@@ -190,9 +193,8 @@ Rules that have not passed the bar for the default profile yet: precision of at 
 | [`inert-config-field`](docs/rules/inert-config-field.md) | Fields of configuration classes (`@ConfigurationProperties`, `*Config`, `*Settings`, …) and Clikt options that production loads but never reads. |
 | [`fake-implementation`](docs/rules/fake-implementation.md) | Functions production reaches that only return a constant (or do nothing) under a comment that calls them a placeholder ("in a real implementation", "for now", `TODO`). |
 | [`write-only-state`](docs/rules/write-only-state.md) | Mutable properties the code assigns but nothing, tests included, ever reads. |
-| [`time-in-test`](docs/rules/time-in-test.md) | Unit tests that sleep for real and then assert, or assert on a wall-clock reading or measured duration. Opt-in: tests that wait for a database or file-system clock to tick look the same to it. |
+| [`time-in-test`](docs/rules/time-in-test.md) | Unit tests that sleep for real and then assert, or assert on a wall-clock reading or measured duration. Tests that wait for a database or file-system clock to tick look the same to it. |
 
-`--profile all` runs every rule.
 
 <details>
 <summary><strong>When rules stay silent (built-in noise guards)</strong></summary>
@@ -251,8 +253,8 @@ usage: kotachi check [<options>] [<path>]
 
 | Flag | Values | Default | Notes |
 |---|---|---|---|
-| `--format` | `text`, `json`, `sarif` | `text` | `json` has a schema version, counts and docs links; `sarif` is SARIF 2.1.0 for GitHub code scanning |
-| `--profile` | `slop`, `architecture`, `experimental`, `all` | `slop` | Which rules run |
+| `--format` | `text`, `json`, `sarif` | `text` | `json` has a schema version, counts, a ready `suppress` comment and docs links; `sarif` is SARIF 2.1.0 for GitHub code scanning |
+| `--profile` | `slop`, `architecture`, `experimental`, `all` | `all` | Which rules run |
 | `--only` / `--ignore` | comma-separated rules | none | Run exactly these rules / skip these rules |
 | `--exclude` | comma-separated Gradle paths | none | Leave projects out; their public API then counts as used |
 | `--color` | `auto`, `always`, `never` | `auto` | `auto` colors only a TTY and respects [`NO_COLOR`](https://no-color.org/) |
@@ -264,7 +266,7 @@ Command-line flags override it: `--only` or `--profile` replaces the file's sele
 included, and `--only` drops its `ignore`), and `--ignore` replaces the file's `ignore`.
 
 ```toml
-profile = "slop"
+profile = "slop"                  # slop, architecture, experimental or all (the default)
 # only = ["unwired-code", "blocking-in-async"]
 ignore = ["overwide-contract"]
 exclude = [":samples"]
@@ -334,7 +336,7 @@ After Kotlin changes, run `kotachi check` and fix what it reports (or add `// ko
 ```
 
 - **JSON in the loop.** `--format json` emits structured findings with schema version, locations, evidence,
-  fixes and docs links, and exit code `1` signals work left to do.
+  fixes, a ready `suppress` comment and docs links, and exit code `1` signals work left to do.
 - **Suppressions need a reason.** A bare `kotachi-ignore` without a reason is ignored and reported as a note,
   so agents cannot silently mute findings; reviewers can grep `kotachi-ignore` to audit every exception.
 - **Baselines for existing code.** Commit a baseline (`--write-baseline`) keyed by rule and declaration (not
@@ -370,12 +372,13 @@ analyzed: its Gradle wrapper only runs through bun.
 The labels are the author's, and false positives found on this corpus were fixed before these numbers
 were taken (each fix has a fixture variant; `labels-retired.tsv` keeps them). The four `blocking-in-async`
 false positives are suspend helpers of sequential benchmark probes in `runBlocking`, where blocking
-stalls nothing; three more from the same module are labeled unsure and left out. A rule enters the default
-profile at a precision of 0.80 or more over at least 30 labeled findings; the intervals show how much a
-small sample can mislead. The four newest rules have fewer than 30 findings each, so they stay opt-in. Architecture rules are not labeled: whether a long file or a package cycle is
-a problem is a judgement call, which is why they are opt-in.
+stalls nothing; three more from the same module are labeled unsure and left out. A rule enters `slop` at a
+precision of 0.80 or more over at least 30 labeled findings; the intervals show how much a small sample
+can mislead. The four newest rules have fewer than 30 findings each, so they stay in `experimental`.
+Architecture rules are not labeled: whether a long file or a package cycle is a problem is a judgement
+call.
 
-**Signal:** default-profile findings per KLOC of production Kotlin.
+**Signal:** `slop` findings per KLOC of production Kotlin.
 
 | Builds | KLOC | `unwired-code` | `overwide-contract` | `blocking-in-async` |
 |---|---:|---:|---:|---:|

@@ -42,6 +42,14 @@ class RenderTest {
         assertEquals("blocking-in-async", first.getValue("rule").jsonPrimitive.content)
         assertEquals(finding.fingerprint, first.getValue("fingerprint").jsonPrimitive.content)
         assertEquals(16, first.getValue("location").jsonObject.getValue("line").jsonPrimitive.int)
+        assertEquals(
+            "// kotachi-ignore[blocking-in-async]: <reason>",
+            first.getValue("suppress").jsonPrimitive.content,
+        )
+        assertEquals(
+            listOf("fix", "legit_if", "suppress", "docs_url"),
+            first.keys.toList().takeLast(4),
+        )
 
         val note = root.getValue("notes").jsonArray.single().jsonObject
         assertEquals("unused directive", note.getValue("message").jsonPrimitive.content)
@@ -59,7 +67,10 @@ class RenderTest {
         val result = run.getValue("results").jsonArray.single().jsonObject
         val ruleIndex = result.getValue("ruleIndex").jsonPrimitive.int
         assertEquals("blocking-in-async", result.getValue("ruleId").jsonPrimitive.content)
-        assertEquals("blocking-in-async", rules[ruleIndex].jsonObject.getValue("id").jsonPrimitive.content)
+        val rule = rules[ruleIndex].jsonObject
+        assertEquals("blocking-in-async", rule.getValue("id").jsonPrimitive.content)
+        val help = rule.getValue("help").jsonObject.getValue("text").jsonPrimitive.content
+        assert("Suppress with `// kotachi-ignore[blocking-in-async]: <reason>`." in help) { help }
         assertEquals(
             finding.fingerprint,
             result.getValue("partialFingerprints").jsonObject.getValue("kotachi/v1").jsonPrimitive.content,

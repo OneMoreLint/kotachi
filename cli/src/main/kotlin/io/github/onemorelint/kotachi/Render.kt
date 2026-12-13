@@ -2,6 +2,7 @@ package io.github.onemorelint.kotachi
 
 import io.github.onemorelint.kotachi.rules.Finding
 import io.github.onemorelint.kotachi.rules.RULES
+import io.github.onemorelint.kotachi.rules.RuleMeta
 import io.github.onemorelint.kotachi.rules.plural
 import io.github.onemorelint.kotachi.semantic.Pos
 import kotlinx.serialization.json.JsonObject
@@ -118,6 +119,7 @@ object JsonRenderer {
                         }
                         put("fix", finding.fix)
                         put("legit_if", finding.legitIf)
+                        put("suppress", finding.rule.suppression)
                         put("docs_url", finding.rule.docsUrl)
                     }
                 }
@@ -172,9 +174,7 @@ object SarifRenderer {
                                         putJsonObject("shortDescription") { put("text", rule.summary) }
                                         putJsonObject("fullDescription") { put("text", rule.summary) }
                                         put("helpUri", rule.docsUrl)
-                                        putJsonObject("help") {
-                                            put("text", "${rule.summary} Fix: ${rule.fix}. See ${rule.docsUrl}")
-                                        }
+                                        putJsonObject("help") { put("text", helpText(rule)) }
                                         putJsonObject("defaultConfiguration") { put("level", rule.severity.sarifLevel) }
                                         putJsonObject("properties") {
                                             putJsonArray("tags") {
@@ -227,4 +227,7 @@ object SarifRenderer {
 
         return PRETTY.encodeToString(JsonObject.serializer(), json) + "\n"
     }
+
+    private fun helpText(rule: RuleMeta): String =
+        "${rule.summary} Fix: ${rule.fix}. Suppress with `${rule.suppression}`. See ${rule.docsUrl}"
 }
