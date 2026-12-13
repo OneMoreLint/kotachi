@@ -1,8 +1,10 @@
 package io.github.onemorelint.kotachi.gradle
 
 import org.gradle.api.GradleException
+import org.gradle.api.IsolatedAction
 import org.gradle.api.Plugin
 import org.gradle.api.Project
+import org.gradle.api.initialization.ProjectDescriptor
 import org.gradle.api.initialization.Settings
 import org.gradle.api.provider.Property
 import org.gradle.api.provider.ValueSource
@@ -11,7 +13,6 @@ import org.gradle.api.tasks.Delete
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
-import java.util.concurrent.Callable
 
 /**
  * Applied in settings.gradle(.kts). Applies the init script the CLI uses, so every project gets
@@ -33,31 +34,54 @@ class KotachiPlugin : Plugin<Settings> {
         }.get()
         gradle.apply { it.from(script) }
 
-        gradle.rootProject { root ->
-            root.tasks.register("kotachiCleanModel", Delete::class.java) { it.delete(modelDir) }
-            root.tasks.register("kotachiCheck", KotachiCheck::class.java) { task ->
+        val cacheDir = File(gradle.gradleUserHomeDir, "kotachi/dists")
+        val offline = gradle.startParameter.isOffline
+        // Every project's path comes from settings, since a project may not look at the others
+        // (isolated projects).
+        gradle.settingsEvaluated { evaluated ->
+            val modelTasks = projectPaths(evaluated.rootProject).map { "${it.removeSuffix(":")}:kotachiModel" }
+            gradle.lifecycle.beforeProject(AddTasks(buildRoot, modelDir, cacheDir, offline, modelTasks))
+        }
+    }
+}
+
+private fun projectPaths(project: ProjectDescriptor): List<String> =
+    listOf(project.path) + project.children.sortedBy { it.path }.flatMap { projectPaths(it) }
+
+/**
+ * Runs in each project before its build script: `kotachiCheck` in the root project, and the task
+ * dependencies of `kotachiModel` and `check`. Gradle copies it into every project, so it holds
+ * only plain values.
+ */
+private class AddTasks(
+    private val buildRoot: File,
+    private val modelDir: File,
+    private val cacheDir: File,
+    private val offline: Boolean,
+    private val modelTasks: List<String>,
+) : IsolatedAction<Project> {
+    override fun execute(project: Project) {
+        if (project.path == ":") {
+            project.tasks.register("kotachiCleanModel", Delete::class.java) { it.delete(modelDir) }
+            project.tasks.register("kotachiCheck", KotachiCheck::class.java) { task ->
                 task.group = "verification"
                 task.description = "Runs kotachi, the whole-program Kotlin linter, on this build."
                 task.buildRoot.set(buildRoot)
                 task.modelDir.set(modelDir)
-                task.distributionHome.set(root.providers.gradleProperty("kotachi.home"))
-                task.cacheDir.set(File(gradle.gradleUserHomeDir, "kotachi/dists"))
-                task.offline.set(gradle.startParameter.isOffline)
-                task.dependsOn(Callable { modelTasks(root) })
+                task.distributionHome.set(project.providers.gradleProperty("kotachi.home"))
+                task.cacheDir.set(cacheDir)
+                task.offline.set(offline)
+                task.dependsOn(modelTasks)
             }
         }
-        gradle.allprojects { project ->
-            project.tasks.configureEach { task ->
-                when (task.name) {
-                    "kotachiModel" -> task.dependsOn(":kotachiCleanModel")
-                    "check" -> task.dependsOn(":kotachiCheck")
-                }
+
+        project.tasks.configureEach { task ->
+            when (task.name) {
+                "kotachiModel" -> task.dependsOn(":kotachiCleanModel")
+                "check" -> task.dependsOn(":kotachiCheck")
             }
         }
     }
-
-    private fun modelTasks(root: Project): List<String> =
-        root.allprojects.map { "${it.path.removeSuffix(":")}:kotachiModel" }
 }
 
 /** Writes the bundled init script where Gradle can apply it, unless the same text is already there. */

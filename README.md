@@ -90,8 +90,7 @@ keeps `--profile` for itself, hence `--rule-profile`. `kotachi.toml` configures 
 The plugin's version is the kotachi release it runs
 ([latest](https://plugins.gradle.org/plugin/io.github.onemorelint.kotachi)). It downloads that release into
 the Gradle user home once and checks its SHA-256. It is tested on Gradle 8.14 and 9.9 with Gradle running on
-JDK 17 or newer, and works with the configuration cache. A build with isolated projects on needs
-`-Dorg.gradle.isolated-projects=false`, since the model tasks read other projects.
+JDK 17 or newer, and works with the configuration cache and with isolated projects.
 
 <details>
 <summary><strong>Command-line tool (Homebrew, install script, archive, source)</strong></summary>

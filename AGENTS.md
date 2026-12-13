@@ -31,8 +31,10 @@ Agent instructions for `kotachi`. See `README.md` for the rule catalog.
   `kotachi-model.init.gradle`, so a build gives the same findings either way; change the model there
   only. The plugin is compiled for Kotlin 2.2 against Gradle's own stdlib and tested on Gradle 8.14.
   The model task supports the configuration cache: `modelSpec` reads the project while the build is
-  configured, `writeModel` only resolves what it captured. A change there must leave every corpus
-  build's model JSON byte-identical, with and without `--configuration-cache`.
+  configured, `writeModel` only resolves what it captured. It supports isolated projects too: a
+  project's task reads that project only, and `GradleModel.kt` joins the projects (R classes, friend
+  paths, other projects' build outputs). A change to either must leave every corpus build's model
+  (`KOTACHI_DUMP_MODEL`) identical, with and without `--configuration-cache`.
 
 ## Code style
 
@@ -64,7 +66,8 @@ ktlint "semantic/src/**/*.kt" "cli/src/**/*.kt" "detekt-rules/src/**/*.kt" "grad
   `variants/<case>.edit` per guard, with `variants/<case>.expected` holding the findings the edit
   adds (`+`) or removes (`-`). A false-positive fix always adds a variant.
 - `KOTACHI_BLESS=1 ./gradlew :cli:test` rewrites snapshots; read the diff before committing.
-- `KOTACHI_DUMP_FACTS=<file>` writes the extracted facts as JSON, for debugging a rule.
+- `KOTACHI_DUMP_FACTS=<file>` writes the extracted facts as JSON, for debugging a rule;
+  `KOTACHI_DUMP_MODEL=<file>` writes the build model kotachi analyzes, for comparing builds.
 - Module build settings live in `build-logic/` (`kotachi.kotlin-jvm`: Java 17 target, warnings as
   errors, detekt, JUnit 5); the root `build.gradle.kts` only loads the plugins once. The build runs
   with the configuration cache on: task actions capture providers and files, never tasks or `project`.

@@ -66,6 +66,29 @@ class KotachiPluginTest {
         assertTrue(FIXTURE.resolve("expected.txt").readText() in second.output, second.output)
     }
 
+    /** Every project's model task reads only that project; the report is the same. */
+    @Test
+    fun `kotachiCheck works with isolated projects`() {
+        copyFixture()
+        // The fixture's own `subprojects { }` would break isolation: repositories go to settings.
+        val script = build.resolve("build.gradle.kts")
+        script.writeText(script.readText().replace(SUBPROJECT_REPOSITORIES, ""))
+        val settings = build.resolve("settings.gradle.kts")
+        settings.writeText(settings.readText() + SETTINGS_REPOSITORIES)
+        // TestKit injects the plugin under test into the build's class loaders; with isolated projects the
+        // Kotlin Gradle plugin's usage statistics then fail to load. A build that resolves kotachi as
+        // usual (includeBuild, the Plugin Portal) does not need this.
+        build.resolve("gradle.properties").writeText("kotlin.internal.collectFUSMetrics=false\n")
+        val runner = runner("kotachiCheck", "--only=unwired-code", "-Dorg.gradle.isolated-projects=true")
+
+        val first = runner.buildAndFail()
+        val second = runner.buildAndFail()
+
+        assertEquals(TaskOutcome.FAILED, first.task(":kotachiCheck")?.outcome, first.output)
+        assertTrue(FIXTURE.resolve("expected.txt").readText() in first.output, first.output)
+        assertTrue("Configuration cache entry reused" in second.output, second.output)
+    }
+
     @Test
     fun `--output writes the report to a file`() {
         copyFixture()
@@ -124,6 +147,14 @@ class KotachiPluginTest {
         const val NAMES_TASK_TYPE = """tasks.named<io.github.onemorelint.kotachi.gradle.KotachiCheck>("kotachiCheck") {
     format.set("text")
 }
+"""
+
+        const val SUBPROJECT_REPOSITORIES = """subprojects {
+    repositories { mavenCentral() }
+}
+"""
+
+        const val SETTINGS_REPOSITORIES = """dependencyResolutionManagement { repositories { mavenCentral() } }
 """
 
         val FIXTURE: Path = Path.of(System.getProperty("kotachi.repoRoot"), "tests/fixtures/unwired-code/reported")

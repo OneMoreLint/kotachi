@@ -31,7 +31,10 @@ gradlePlugin {
                 "contracts, blocking calls in coroutines. Adds kotachiCheck to every check."
             tags.set(listOf("kotlin", "android", "linter", "static-analysis", "code-quality", "ai-slop"))
             compatibility {
-                features { configurationCache = true }
+                features {
+                    configurationCache = true
+                    isolatedProjects = true
+                }
             }
         }
     }

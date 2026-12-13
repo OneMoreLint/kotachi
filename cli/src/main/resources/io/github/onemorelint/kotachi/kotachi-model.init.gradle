@@ -10,7 +10,12 @@
 // captured while the build is configured (modelSpec), as values, file collections and the
 // dependency graph's provider; when it runs, it only resolves those and writes the JSON
 // (writeModel). Nothing below a task action touches a Project.
+//
+// Each project's task reads only that project, as isolated projects require. Facts that join
+// projects (which module a friend path or a classpath entry belongs to, the R classes of the
+// Android modules a module depends on) are left to kotachi, which reads every project's model.
 import groovy.json.JsonOutput
+import org.gradle.api.IsolatedAction
 import org.gradle.api.artifacts.component.ProjectComponentIdentifier
 import org.gradle.api.artifacts.result.ResolvedDependencyResult
 
@@ -67,44 +72,25 @@ def hasAnnotationProcessors = { Project p, sourceSet ->
     processors != null && !processors.allDependencies.isEmpty()
 }
 
-def cachedBuildIndex = null
-def buildIndexOf = { Project root ->
-    synchronized (gradle) {
-        if (cachedBuildIndex == null) {
-            def sourceProjects = new TreeSet()
-            def buildPrefixes = [:]
-            root.allprojects.sort(false) { it.path }.each { Project p ->
-                if (isSourceProject(p)) {
-                    sourceProjects << p.path
-                }
-                buildPrefixes[p.path] = p.layout.buildDirectory.get().asFile.canonicalPath + File.separator
-            }
-            cachedBuildIndex = [sourceProjects: sourceProjects, buildPrefixes: buildPrefixes]
-        }
-        cachedBuildIndex
-    }
-}
+// A project of this build, as opposed to an included build's or an external module.
+def isBuildProject = { id -> id instanceof ProjectComponentIdentifier && id.build.buildPath == ':' }
 
 // What a compilation's classpath is made of: its external artifacts and its dependency graph,
 // both resolved only when the model is written. [ownSourceSet] is the kotachi name of the
 // compilation; [javaSourceSet] its Gradle source set, if it has one.
 def classpathSpec = { Project project, configuration, javaSourceSet, String ownSourceSet, boolean android ->
-    def index = buildIndexOf(project.rootProject)
-    def sourceProjects = index.sourceProjects
     def external = configuration.incoming.artifactView { view ->
         view.lenient(false)
         if (android) {
             // Classes jars of AARs, the form the Kotlin compiler reads them in.
             view.attributes { it.attribute(Attribute.of('artifactType', String), 'android-classes-jar') }
         }
-        view.componentFilter { id ->
-            !(id instanceof ProjectComponentIdentifier && sourceProjects.contains(id.projectPath) && id.build.buildPath == ':')
-        }
+        // The build's own projects: kotachi reads them from source, or their own model names their classes.
+        view.componentFilter { id -> !isBuildProject(id) }
     }.files
     [
         projectPath   : project.path,
         ownSourceSet  : ownSourceSet,
-        sourceProjects: sourceProjects,
         external      : external,
         graph         : configuration.incoming.resolutionResult.rootComponent,
         // Plugins such as jmh put other source sets' classes and their dependencies on a source set's
@@ -112,18 +98,16 @@ def classpathSpec = { Project project, configuration, javaSourceSet, String ownS
         javaClasspath : javaSourceSet?.compileClasspath,
         outputs       : javaSourceSet == null ? [:] :
             project.extensions.getByName('sourceSets').collectEntries { [(it.name): it.output] },
-        buildPrefixes : index.buildPrefixes.values() as List,
     ]
 }
 
 // A compilation's external classpath, in Gradle's order (the first jar that has a class wins, as in
-// the compiler), and the source-set units it depends on.
+// the compiler); the entries a plugin put on its Java classpath directly, which may be build outputs
+// of other projects; and the source-set units of this build it depends on.
 def resolveClasspath = { Map spec ->
-    def isSourceComponent = { id ->
-        id instanceof ProjectComponentIdentifier && spec.sourceProjects.contains(id.projectPath) && id.build.buildPath == ':'
-    }
     def classpath = spec.external.files.collect { it.canonicalPath }
     def dependencies = new TreeSet()
+    def projectVariants = []
     def seen = new HashSet() // determinism: lookup only
     def pending = [spec.graph.get()]
     while (!pending.isEmpty()) {
@@ -132,7 +116,9 @@ def resolveClasspath = { Map spec ->
             continue
         }
         def id = component.id
-        if (isSourceComponent(id) && id.projectPath != spec.projectPath) {
+        if (isBuildProject(id) && id.projectPath != spec.projectPath) {
+            // A project kotachi does not read from source gives its classes through the variant selected.
+            component.variants.each { v -> projectVariants << [project: id.projectPath, variant: v.displayName] }
             // `testFixtures(project(":x"))` selects the fixtures variant and, through it, the main one.
             component.variants.each { v ->
                 def fixtures = v.capabilities.any { c -> c.name.endsWith('-test-fixtures') }
@@ -141,6 +127,7 @@ def resolveClasspath = { Map spec ->
         }
         component.dependencies.each { if (it instanceof ResolvedDependencyResult) pending << it.selected }
     }
+    def direct = []
     if (spec.javaClasspath != null) {
         def outputsOf = [:]
         spec.outputs.each { name, output -> output.files.each { outputsOf[it.canonicalPath] = name } }
@@ -152,13 +139,13 @@ def resolveClasspath = { Map spec ->
                 if (sourceSet != spec.ownSourceSet) {
                     dependencies << unitPath(spec.projectPath, sourceSet)
                 }
-            } else if (!known.contains(path) && !spec.buildPrefixes.any { path.startsWith(it) }) {
-                classpath << path
+            } else if (!known.contains(path)) {
+                direct << path
                 known << path
             }
         }
     }
-    [classpath, dependencies.sort(false)]
+    [classpath, direct, dependencies.sort(false), projectVariants]
 }
 
 // The one Android variant kotachi analyzes: the first debug variant by name (`debug`, `demoDebug`).
@@ -171,6 +158,9 @@ def androidSourceSetOf = { String variant, String compilation ->
     [(variant): 'main', (variant + 'UnitTest'): 'test', (variant + 'AndroidTest'): 'androidTest'][compilation]
 }
 
+// The R class jar a task writes.
+def rJarOf = { Task t -> t.outputs.files.files.find { it.name == 'R.jar' } }
+
 // The task that writes a variant's compile-time R class jar.
 def rTaskOf = { Project p, String variant ->
     def name = variant.capitalize()
@@ -179,9 +169,15 @@ def rTaskOf = { Project p, String variant ->
 }
 
 // Source directories of each Android variant and its tests, handwritten and generated (BuildConfig,
-// view binding, KSP), as the Android Gradle plugin's variant API reports them: project path ->
-// Kotlin compilation name -> directory providers, which also carry the tasks that generate them.
-def androidSources = Collections.synchronizedMap([:])
+// view binding, KSP), as the Android Gradle plugin's variant API reports them: Kotlin compilation
+// name -> directory providers, which also carry the tasks that generate them. Kept on the project.
+def androidSourcesOf = { Project p ->
+    def own = p.extensions.extraProperties
+    if (!own.has('kotachi.androidSources')) {
+        own.set('kotachi.androidSources', Collections.synchronizedMap([:]))
+    }
+    own.get('kotachi.androidSources')
+}
 def recordAndroidSources = { Project p, String compilation, sources ->
     if (sources == null) {
         return
@@ -193,7 +189,7 @@ def recordAndroidSources = { Project p, String compilation, sources ->
             dirs << directories.all
         }
     }
-    androidSources.computeIfAbsent(p.path) { Collections.synchronizedMap([:]) }[compilation] = dirs
+    androidSourcesOf(p)[compilation] = dirs
 }
 
 // Class names an Android manifest declares (components, the application, backup agents), made absolute.
@@ -226,7 +222,7 @@ def manifestNames = { File manifest, String namespace ->
 // stay file collections and providers, resolved by writeModel.
 def modelSpec = { Project project ->
     def model = new TreeMap()
-    model.formatVersion = 1
+    model.formatVersion = 2
     model.kotachiVersion = kotachiVersion
     model.projectPath = project.path
     model.projectDir = project.projectDir.canonicalPath
@@ -243,7 +239,12 @@ def modelSpec = { Project project ->
         }
     } catch (Throwable ignored) {
     }
-    def spec = [model: model, units: [], buildPrefixes: buildIndexOf(project.rootProject).buildPrefixes]
+    def spec = [model: model, units: []]
+    if (!isSourceProject(project)) {
+        // Not read from source: the modules that depend on it compile against what its variants publish.
+        spec.artifacts = project.configurations.toList().findAll { it.canBeConsumed && !it.canBeResolved }
+            .collectEntries { [(it.name): it.outgoing.artifacts.files] }
+    }
     def android = isAndroidKotlin(project)
     if (!isKotlinProject(project) && isSourceProject(project)) {
         // Java only: its sources are analyzed with the Kotlin ones, so Kotlin code that uses them resolves.
@@ -291,6 +292,11 @@ def modelSpec = { Project project ->
     def javaSourceSets = project.extensions.findByName('sourceSets')
     def variant = android ? androidVariant(project) : null
     def androidExtension = android ? project.extensions.getByName('android') : null
+    if (android && variant != null) {
+        // The R classes the modules that depend on this one compile against.
+        def rTask = rTaskOf(project, variant)
+        model.rJar = rTask == null ? null : rJarOf(rTask)?.canonicalPath
+    }
 
     kotlin.target.compilations.each { compilation ->
         def sourceSetName = android ? androidSourceSetOf(variant, compilation.name) : compilation.name
@@ -331,7 +337,7 @@ def modelSpec = { Project project ->
             def runner = androidExtension.defaultConfig.testInstrumentationRunner
             lazy.manifests = manifests
             lazy.extraNames = sourceSetName == 'androidTest' && runner != null ? [runner] : []
-            lazy.androidDirs = project.files(androidSources[project.path]?.get(compilation.name) ?: [])
+            lazy.androidDirs = project.files(androidSourcesOf(project)[compilation.name] ?: [])
             lazy.declaredDirs = declared as List
         } else {
             unit.kotlinDirs = kotlinDirs.collect { it.canonicalPath }.sort(false)
@@ -349,18 +355,13 @@ def modelSpec = { Project project ->
         def configuration = project.configurations.getByName(compilation.compileDependencyConfigurationName)
         lazy.classpath = classpathSpec(project, configuration, javaSourceSet, sourceSetName, android)
         if (android) {
-            // The platform, then the R classes of this module and of the Android modules it depends on.
+            // The platform and this module's R classes; kotachi adds those of the Android modules it depends on.
             lazy.boot = project.extensions.getByName('androidComponents').sdkComponents.bootClasspath
-            def rProjects = [project] + configuration.incoming.resolutionResult.allComponents.collect { it.id }
-                .findAll { it instanceof ProjectComponentIdentifier && it.build.buildPath == ':' }
-                .collect { project.rootProject.findProject(it.projectPath) }
-                .findAll { it != null && it != project && isAndroidKotlin(it) }
-            def rTasks = rProjects.collect { rTaskOf(it, androidVariant(it)) }
+            def rTasks = [rTaskOf(project, variant)]
             if (sourceSetName == 'androidTest') {
                 rTasks.add(0, rTaskOf(project, compilation.name))
             }
-            lazy.rJars = rTasks.findAll { it != null }.collect { t -> t.outputs.files.files.find { it.name == 'R.jar' } }
-                .findAll { it != null }
+            lazy.rJars = rTasks.findAll { it != null }.collect { rJarOf(it) }.findAll { it != null }
         }
         def associates = new TreeSet()
         try {
@@ -416,11 +417,18 @@ def modelSpec = { Project project ->
 // The model of one project from its [spec]: resolves what modelSpec left lazy and writes the JSON.
 def writeModel = { Map spec, File out ->
     def model = new TreeMap(spec.model)
+    if (spec.artifacts != null) {
+        model.artifacts = new TreeMap(spec.artifacts.collectEntries { name, files ->
+            [(name): files.files.collect { it.canonicalPath }]
+        })
+    }
     model.units = spec.units.collect { lazy ->
         def unit = new TreeMap(lazy.fixed)
-        def (classpath, dependencies) = resolveClasspath(lazy.classpath)
+        def (classpath, direct, dependencies, projectVariants) = resolveClasspath(lazy.classpath)
         unit.classpath = classpath
+        unit.directClasspath = direct
         unit.dependencies = dependencies
+        unit.projectVariants = projectVariants
         if (lazy.javaOnly) {
             unit.extraKotlinDirs = lazy.generated == null ? [] : lazy.generated.files.collect { it.canonicalPath }.sort(false)
             return unit
@@ -434,7 +442,8 @@ def writeModel = { Map spec, File out ->
             unit.inactiveDirs = inactive.collect { it.canonicalPath }.sort(false)
             def names = lazy.manifests.collectMany { manifest, namespace -> manifestNames(manifest, namespace) } + lazy.extraNames
             unit.referencedNames = names.unique().sort(false)
-            unit.classpath = (lazy.boot.get()*.asFile + lazy.rJars).collect { it.canonicalPath } + unit.classpath
+            unit.bootClasspath = lazy.boot.get()*.asFile.collect { it.canonicalPath }
+            unit.rJars = lazy.rJars.collect { it.canonicalPath }
         }
         def extraDirs = new TreeSet()
         if (lazy.generated != null) {
@@ -447,26 +456,19 @@ def writeModel = { Map spec, File out ->
             }
         }
         unit.extraKotlinDirs = extraDirs.sort(false)
-        def friends = lazy.associates.collect { unitPath(lazy.projectPath, it) } as TreeSet
+        unit.friends = lazy.associates.collect { unitPath(lazy.projectPath, it) }.sort(false)
         try {
-            lazy.friendPaths?.files?.each { file ->
-                def path = file.canonicalPath
-                def owner = spec.buildPrefixes.find { p, prefix -> p != lazy.projectPath && path.startsWith(prefix) }?.key
-                if (owner != null) {
-                    def classes = path.replace('\\', '/') =~ /classes\/(?:kotlin|java)\/([^\/]+)/
-                    friends << unitPath(owner, classes.find() ? classes.group(1) : 'main')
-                }
-            }
+            unit.friendPaths = (lazy.friendPaths?.files ?: []).collect { it.canonicalPath }.sort(false)
         } catch (Throwable ignored) {
+            unit.friendPaths = []
         }
-        unit.friends = friends.sort(false)
         unit
     }
     out.parentFile.mkdirs()
     out.text = JsonOutput.prettyPrint(JsonOutput.toJson(model))
 }
 
-gradle.allprojects { Project project ->
+def configureProject = { Project project ->
     androidPlugins.each { id ->
         project.pluginManager.withPlugin(id) {
             def components = project.extensions.getByName('androidComponents')
@@ -516,7 +518,7 @@ gradle.allprojects { Project project ->
             def variant = androidVariant(project)
             def compilations = project.extensions.getByName('kotlin').target.compilations.toList().findAll { androidSourceSetOf(variant, it.name) != null }
             // A file collection keeps the providers' producer tasks as dependencies.
-            [project.files(compilations.collectMany { androidSources[project.path]?.get(it.name) ?: [] })] +
+            [project.files(compilations.collectMany { androidSourcesOf(project)[it.name] ?: [] })] +
                 compilations.collect { rTaskOf(project, it.name) }.findAll { it != null }
         })
 
@@ -524,4 +526,12 @@ gradle.allprojects { Project project ->
         def spec = project.provider { modelSpec(project) }
         task.doLast { writeModel(spec.get(), out) }
     }
+}
+
+// Gradle 8.8 and later run the action in each project before its build script, as isolated projects
+// require; older ones have no other way than allprojects.
+if (gradle.metaClass.respondsTo(gradle, 'getLifecycle')) {
+    gradle.lifecycle.beforeProject(configureProject as IsolatedAction)
+} else {
+    gradle.allprojects(configureProject)
 }

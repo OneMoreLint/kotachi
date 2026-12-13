@@ -6,6 +6,12 @@ All notable changes to `kotachi` are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The Gradle plugin works with isolated projects, and says so on the Plugin Portal: each project's model
+  task reads only that project, and kotachi joins the projects' models itself. The plugin now needs
+  Gradle 8.8 or newer; the command-line tool still runs any Gradle build.
+
 ### Fixed
 
 - `time-in-test` also reports a clock reading nested in another call inside the assertion

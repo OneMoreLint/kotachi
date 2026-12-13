@@ -30,6 +30,10 @@ private data class RawProject(
     /** The Java toolchain the project compiles with, if it names one. */
     val jdkVersion: Int? = null,
     val jdkHome: String? = null,
+    /** An Android module's R class jar, which the modules that depend on it compile against. */
+    val rJar: String? = null,
+    /** A module kotachi does not read from source: what each of its consumable variants publishes. */
+    val artifacts: Map<String, List<String>> = emptyMap(),
     val units: List<RawUnit> = emptyList(),
 )
 
@@ -40,9 +44,22 @@ private data class RawUnit(
     val extraKotlinDirs: List<String> = emptyList(),
     val javaDirs: List<String>,
     val resourceDirs: List<String>,
+    /** External libraries, in Gradle's order. */
     val classpath: List<String>,
+    /** Entries a plugin put on the Java classpath directly; those in a project's build directory are dropped. */
+    val directClasspath: List<String> = emptyList(),
+    /** Android: the platform. */
+    val bootClasspath: List<String> = emptyList(),
+    /** Android: this module's own R class jars. Null for other modules. */
+    val rJars: List<String>? = null,
+    /** Units of this build it depends on, transitively; those kotachi does not analyze are dropped. */
     val dependencies: List<String>,
+    /** The variant of each project of this build it depends on, transitively, in Gradle's order. */
+    val projectVariants: List<RawVariant> = emptyList(),
+    /** Units of the same project whose internals it sees. */
     val friends: List<String>,
+    /** The compiler's friend paths: build outputs of other projects whose internals it sees. */
+    val friendPaths: List<String> = emptyList(),
     val languageVersion: String? = null,
     val apiVersion: String? = null,
     val jvmTarget: String? = null,
@@ -58,6 +75,9 @@ private data class RawUnit(
     val javaOnly: Boolean = false,
 )
 
+@Serializable
+private data class RawVariant(val project: String, val variant: String)
+
 data class LoadedModel(
     val model: ProjectModel,
     /** Modules left out by `--exclude`. */
@@ -68,7 +88,7 @@ data class LoadedModel(
     val jdkHome: String? = null,
 )
 
-private const val MODEL_FORMAT_VERSION = 1
+private const val MODEL_FORMAT_VERSION = 2
 private val json = Json { ignoreUnknownKeys = false }
 
 /**
@@ -101,7 +121,7 @@ class GradleModelLoader(private val buildRoot: Path, private val progress: Progr
                     "-Pkotachi.modelDir=$modelDir",
                     "-Pkotachi.version=${Version.current}",
                     "--no-configuration-cache",
-                    // The init script reads every project's model from one task, which isolated projects forbid.
+                    // Isolated projects need the configuration cache, which this run leaves off.
                     "-Dorg.gradle.isolated-projects=false",
                     "--warning-mode=none",
                     "--console=plain",
@@ -166,6 +186,7 @@ class GradleModelLoader(private val buildRoot: Path, private val progress: Progr
         val root = buildRoot.toRealPath()
         val units = ArrayList<UnitModel>()
         val unitIds = included.flatMap { p -> p.units.map { unitId(p.projectPath, it.sourceSet) } }.toSortedSet()
+        val links = ProjectLinks(projects)
         for (project in included.sortedBy { it.projectPath }) {
             val buildDir = Path.of(project.buildDir)
             for (raw in project.units.sortedBy { it.sourceSet }) {
@@ -185,11 +206,11 @@ class GradleModelLoader(private val buildRoot: Path, private val progress: Progr
                     }.filter { it !in kotlinRootSet }.sorted(),
                     resourceRoots = raw.resourceDirs.map { rel(root, Path.of(it)) }.sorted(),
                     generatedRoots = generated.map { rel(root, it) }.sorted(),
-                    classpath = raw.classpath,
+                    classpath = links.classpath(project.projectPath, raw),
                     dependencies = raw.dependencies.filter { it in unitIds }.sorted(),
-                    friends = raw.friends.filter {
+                    friends = (raw.friends + links.friends(project.projectPath, raw)).filter {
                         it in unitIds && it != unitId(project.projectPath, raw.sourceSet)
-                    }.sorted(),
+                    }.toSortedSet().toList(),
                     languageVersion = raw.languageVersion,
                     apiVersion = raw.apiVersion,
                     jvmTarget = raw.jvmTarget,
@@ -323,6 +344,45 @@ class GradleModelLoader(private val buildRoot: Path, private val progress: Progr
         }
     }
 }
+
+/**
+ * What joins the projects of a build, which each project's model leaves out: a project reads only
+ * itself under isolated projects. [projects] are all of them, modules left out by `--exclude` included.
+ */
+private class ProjectLinks(projects: List<RawProject>) {
+    /** Project path -> its build directory with a trailing separator, in project path order. */
+    private val buildDirs =
+        projects.sortedBy { it.projectPath }.associate { it.projectPath to it.buildDir + File.separator }
+    private val rJars = projects.mapNotNull { p -> p.rJar?.let { p.projectPath to it } }.toMap()
+    private val artifacts = projects.associate { it.projectPath to it.artifacts }
+
+    /**
+     * The compiler's classpath: platform and R classes on Android, the classes of the modules kotachi
+     * does not read from source (Kotlin Multiplatform), libraries, then direct entries.
+     */
+    fun classpath(projectPath: String, unit: RawUnit): List<String> {
+        // Only Android units have R classes, and they also see those of the Android modules they depend on.
+        val dependencyRs = if (unit.rJars == null) {
+            emptyList()
+        } else {
+            unit.projectVariants.map { it.project }.distinct().filter { it != projectPath }.mapNotNull { rJars[it] }
+        }
+        val direct = unit.directClasspath.filter { path -> buildDirs.values.none { path.startsWith(it) } }
+        val modules = unit.projectVariants.flatMap { artifacts[it.project]?.get(it.variant).orEmpty() }.distinct()
+        return unit.bootClasspath + unit.rJars.orEmpty() + dependencyRs + modules + unit.classpath + direct
+    }
+
+    /** Units of other projects whose classes a friend path names, as `-Xfriend-paths` grants their internals. */
+    fun friends(projectPath: String, unit: RawUnit): List<String> = unit.friendPaths.mapNotNull { path ->
+        val owner = buildDirs.entries.firstOrNull { (p, dir) -> p != projectPath && path.startsWith(dir) }?.key
+        owner?.let {
+            val classes = FRIEND_CLASSES.find(path.replace('\\', '/'))
+            GradleModelLoader.unitId(it, classes?.groupValues?.get(1) ?: "main")
+        }
+    }
+}
+
+private val FRIEND_CLASSES = Regex("""classes/(?:kotlin|java)/([^/]+)""")
 
 data class ProcessResult(val exitCode: Int, val stdout: String, val stderr: String)
 

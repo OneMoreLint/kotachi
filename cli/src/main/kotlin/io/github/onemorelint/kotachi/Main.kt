@@ -10,6 +10,7 @@ import io.github.onemorelint.kotachi.rules.ruleNamed
 import io.github.onemorelint.kotachi.semantic.ExtractionResult
 import io.github.onemorelint.kotachi.semantic.Extractor
 import io.github.onemorelint.kotachi.semantic.ProgramFacts
+import io.github.onemorelint.kotachi.semantic.ProjectModel
 import java.io.FileDescriptor
 import java.io.FileOutputStream
 import java.io.PrintStream
@@ -126,6 +127,10 @@ sealed interface Analysis {
 fun analyze(loaded: LoadedModel, config: Config, selected: List<String>, progress: Progress): Analysis {
     // The class library the build compiles against: its Java toolchain, else the JDK kotachi runs on.
     val jdk = Path.of(loaded.jdkHome ?: System.getProperty("java.home"))
+    // For kotachi's own development: the build model every unit is analyzed with (see AGENTS.md).
+    System.getenv("KOTACHI_DUMP_MODEL")?.takeIf { it.isNotBlank() }?.let { file ->
+        Files.writeString(Path.of(file), PRETTY.encodeToString(ProjectModel.serializer(), loaded.model) + "\n")
+    }
     val facts = when (val result = Extractor(loaded.model, jdk).extract()) {
         is ExtractionResult.Ok -> {
             for (note in result.notes) System.err.println("note: $note")
