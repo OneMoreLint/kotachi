@@ -320,7 +320,7 @@ codex plugin marketplace add OneMoreLint/agent-plugins && codex plugin add onemo
 agy plugin install https://github.com/OneMoreLint/agent-plugins
 ```
 
-- `/onemorelint:setup` installs kotachi with Homebrew, or with the installer when there is no Homebrew, and runs it once.
+- `/onemorelint:setup` installs kotachi with Homebrew, or with the installer when there is no Homebrew, and runs it once. Run it again later to update.
 - After the agent changes Kotlin code, the plugin's `lint` skill runs kotachi, makes the change that each finding's `fix` names, and suppresses a finding only when its `legit_if` holds, with a reason. When it cannot tell, it asks you. When a finding is wrong, it says why in the suppression and offers to report the false positive. It never moves findings into a baseline or turns rules off in `kotachi.toml` unless you ask.
 
 In Codex and Antigravity, ask in plain words: "set up kotachi", "lint this for slop".
