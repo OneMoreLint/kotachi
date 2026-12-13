@@ -49,7 +49,7 @@ On top of it:
 Before finishing a change:
 
 ```bash
-ktlint "semantic/src/**/*.kt" "cli/src/**/*.kt" "detekt-rules/src/**/*.kt" "*.kts" "*/*.kts"   # ktlint 2.0.0, as pinned in ci.yml
+ktlint "semantic/src/**/*.kt" "cli/src/**/*.kt" "detekt-rules/src/**/*.kt" "build-logic/src/**/*.kts" "*.kts" "*/*.kts"   # ktlint 2.0.0, as pinned in ci.yml
 ./gradlew build                                        # tests, allWarningsAsErrors, detekt with type resolution
 ./gradlew -q :cli:installDist && cli/build/install/kotachi/bin/kotachi check .   # dogfood: must print no findings
 ```
@@ -59,6 +59,9 @@ ktlint "semantic/src/**/*.kt" "cli/src/**/*.kt" "detekt-rules/src/**/*.kt" "*.kt
   adds (`+`) or removes (`-`). A false-positive fix always adds a variant.
 - `KOTACHI_BLESS=1 ./gradlew :cli:test` rewrites snapshots; read the diff before committing.
 - `KOTACHI_DUMP_FACTS=<file>` writes the extracted facts as JSON, for debugging a rule.
+- Module build settings live in `build-logic/` (`kotachi.kotlin-jvm`: Java 17 target, warnings as
+  errors, detekt, JUnit 5); the root `build.gradle.kts` only loads the plugins once. The build runs
+  with the configuration cache on: task actions capture providers and files, never tasks or `project`.
 - detekt (`config/detekt/detekt.yml`) runs as `detektMain`/`detektTest` inside `check` and fails on
   any finding. `config/detekt/baseline-*.xml` freezes complexity debt that predates detekt: never add
   to it. Fix a new finding, or suppress it at the site with `@Suppress("Rule") // why`. Its version

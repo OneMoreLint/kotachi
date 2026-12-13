@@ -1,11 +1,10 @@
 plugins {
-    alias(libs.plugins.kotlin.jvm)
-    alias(libs.plugins.kotlin.serialization)
+    id("kotachi.kotlin-jvm")
+    kotlin("plugin.serialization")
 }
 
 kotlin {
     compilerOptions {
-        allWarningsAsErrors.set(true)
         optIn.addAll(
             "org.jetbrains.kotlin.analysis.api.KaExperimentalApi",
             "org.jetbrains.kotlin.analysis.api.KaPlatformInterface",
@@ -38,12 +37,4 @@ dependencies {
     runtimeOnly(libs.assignment.plugin)
     runtimeOnly(libs.lombok.plugin)
     runtimeOnly(libs.parcelize.plugin)
-    testImplementation(platform(libs.junit.bom))
-    testImplementation(libs.junit.jupiter)
-    testImplementation(kotlin("test-junit5"))
-    testRuntimeOnly(libs.junit.launcher)
-}
-
-tasks.test {
-    useJUnitPlatform()
 }

@@ -1,16 +1,12 @@
 plugins {
-    alias(libs.plugins.kotlin.jvm)
-    alias(libs.plugins.kotlin.serialization)
+    id("kotachi.kotlin-jvm")
+    kotlin("plugin.serialization")
     application
 }
 
 dependencies {
-    implementation(project(":semantic"))
+    implementation(projects.semantic)
     implementation(libs.clikt)
-    testImplementation(platform(libs.junit.bom))
-    testImplementation(libs.junit.jupiter)
-    testImplementation(kotlin("test-junit5"))
-    testRuntimeOnly(libs.junit.launcher)
 }
 
 application {
@@ -29,32 +25,30 @@ tasks.processResources {
 // file system), Java 17+ is checked up front, and nothing is exported to child processes.
 // Windows loads the same fixed-order classpath from a pathing jar so long install paths
 // never hit cmd.exe's 8191-character command-line limit.
+val runtimeFiles = configurations.runtimeClasspath.flatMap { it.elements }
+val jarNames: Provider<List<String>> = tasks.jar.flatMap { it.archiveFileName }.zip(runtimeFiles) { jar, runtime ->
+    listOf(jar) + runtime.map { it.asFile.name }
+}
+
 val classpathJar = tasks.register<Jar>("classpathJar") {
     archiveBaseName.set("kotachi-classpath")
     archiveVersion.set("")
-    val runtime = configurations.runtimeClasspath
-    val jar = tasks.jar
-    inputs.files(runtime)
-    inputs.files(jar)
+    val names = jarNames
+    inputs.property("classpath", names)
     doFirst {
-        val names = listOf(jar.get().archiveFileName.get()) + runtime.get().files.map { it.name }
-        manifest {
-            attributes("Class-Path" to names.joinToString(" "))
-        }
+        (this as Jar).manifest.attributes("Class-Path" to names.get().joinToString(" "))
     }
 }
 
 val launchers = tasks.register("launchers") {
-    val runtime = configurations.runtimeClasspath
-    val jar = tasks.jar
+    val names = jarNames
     val templates = layout.projectDirectory.dir("src/launcher")
     val out = layout.buildDirectory.dir("launchers")
-    inputs.files(runtime)
-    inputs.files(jar)
+    inputs.property("classpath", names)
     inputs.dir(templates)
     outputs.dir(out)
     doLast {
-        val names = listOf(jar.get().archiveFileName.get()) + runtime.get().files.map { it.name }
+        val names = names.get()
         val dir = out.get().asFile
         dir.mkdirs()
         val unix = names.joinToString(":") { "\$KOTACHI_HOME_DIR/lib/$it" }
@@ -77,8 +71,8 @@ distributions {
             from(classpathJar) {
                 into("lib")
             }
-            from(rootProject.file("LICENSE"))
-            from(rootProject.file("README.md"))
+            from(isolated.rootProject.projectDirectory.file("LICENSE"))
+            from(isolated.rootProject.projectDirectory.file("README.md"))
         }
     }
 }
@@ -94,15 +88,14 @@ tasks.named<Tar>("distTar") {
 }
 
 tasks.test {
-    useJUnitPlatform()
     maxHeapSize = "3g"
-    systemProperty("kotachi.repoRoot", rootDir.absolutePath)
+    systemProperty("kotachi.repoRoot", isolated.rootProject.projectDirectory.asFile.absolutePath)
     systemProperty("kotachi.scratch", layout.buildDirectory.dir("fixture-runs").get().asFile.absolutePath)
     if (JavaVersion.current() >= JavaVersion.VERSION_23) jvmArgs("--sun-misc-unsafe-memory-access=allow")
     jvmArgs("-Xss16m")
     // Snapshots are rewritten with KOTACHI_BLESS=1; the variable must reach the test JVM.
-    System.getenv("KOTACHI_BLESS")?.let { environment("KOTACHI_BLESS", it) }
-    inputs.dir(rootProject.layout.projectDirectory.dir("tests/fixtures"))
+    providers.environmentVariable("KOTACHI_BLESS").orNull?.let { environment("KOTACHI_BLESS", it) }
+    inputs.dir(isolated.rootProject.projectDirectory.dir("tests/fixtures"))
     testLogging {
         events("failed")
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL

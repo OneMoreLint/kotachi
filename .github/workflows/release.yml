@@ -91,7 +91,7 @@ jobs:
           curl -sSfL -o "${RUNNER_TEMP}/ktlint" "https://github.com/ktlint/ktlint/releases/download/${KTLINT_VERSION}/ktlint"
           echo "${KTLINT_SHA256}  ${RUNNER_TEMP}/ktlint" | sha256sum -c -
           chmod +x "${RUNNER_TEMP}/ktlint"
-          "${RUNNER_TEMP}/ktlint" "semantic/src/**/*.kt" "cli/src/**/*.kt" "detekt-rules/src/**/*.kt" "*.kts" "*/*.kts"
+          "${RUNNER_TEMP}/ktlint" "semantic/src/**/*.kt" "cli/src/**/*.kt" "detekt-rules/src/**/*.kt" "build-logic/src/**/*.kts" "*.kts" "*/*.kts"
 
       # Compiles with warnings as errors, runs detekt, the determinism lint, fixtures and variants.
       - name: Build, lint and test
