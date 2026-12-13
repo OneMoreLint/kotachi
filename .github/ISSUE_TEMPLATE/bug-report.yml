@@ -1,0 +1,71 @@
+name: "Bug report"
+description: "kotachi crashes, exits with 2 on a project that builds, or prints broken output"
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For a finding you disagree with, use the false positive form instead.
+
+  - type: input
+    id: version
+    attributes:
+      label: kotachi version
+      description: "Output of `kotachi --version`."
+      placeholder: "kotachi 0.0.0"
+    validations:
+      required: true
+
+  - type: input
+    id: jdk
+    attributes:
+      label: JDK and Kotlin
+      description: "Output of `java -version`, and the Kotlin version the build uses."
+      placeholder: "OpenJDK 21.0.10, Kotlin 2.2.20"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - "macOS"
+        - "Linux"
+        - "Windows"
+    validations:
+      required: true
+
+  - type: input
+    id: command
+    attributes:
+      label: Command
+      description: "The exact command you ran."
+      placeholder: "kotachi check . --format json"
+    validations:
+      required: true
+
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: "What it printed, stderr included. For a crash, the whole message."
+      render: text
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction
+      description: "A link to a public repository and commit, or a minimal Gradle build that shows the problem. Put each file under a comment with its path (`// src/main/kotlin/demo/Main.kt`). Add `build.gradle.kts` when a plugin, dependency or source set matters."
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: "What you expected instead, if it is not obvious."
+    validations:
+      required: false
