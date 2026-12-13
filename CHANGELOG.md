@@ -6,6 +6,8 @@ All notable changes to `kotachi` are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-13
+
 ### Changed
 
 - The Gradle plugin works with the configuration cache, and says so on the Plugin Portal: the model
@@ -66,7 +68,8 @@ All notable changes to `kotachi` are documented here. The format follows
   are kept. Java-only modules of the build are read (with their annotation processors' output) so
   Kotlin code that uses them resolves, and the build's Java toolchain is the JDK analyzed against.
 
-[unreleased]: https://github.com/OneMoreLint/kotachi/compare/v0.3.0...HEAD
+[unreleased]: https://github.com/OneMoreLint/kotachi/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/OneMoreLint/kotachi/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/OneMoreLint/kotachi/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/OneMoreLint/kotachi/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/OneMoreLint/kotachi/releases/tag/v0.1.0
