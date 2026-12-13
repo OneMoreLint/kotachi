@@ -49,6 +49,7 @@ abstract class KotachiCheck : DefaultTask() {
     abstract val offline: Property<Boolean>
 
     @get:Input
+    @get:Optional
     @get:Option(option = "format", description = "Output format: text, json or sarif.")
     abstract val format: Property<String>
 
@@ -151,7 +152,7 @@ abstract class KotachiCheck : DefaultTask() {
     }
 
     private fun openReport(report: File): OutputStream {
-        report.absoluteFile.parentFile.mkdirs()
+        report.parentFile.mkdirs()
         return report.outputStream()
     }
 

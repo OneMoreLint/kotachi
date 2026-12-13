@@ -32,7 +32,6 @@ class KotachiPlugin : Plugin<Settings> {
                 task.group = "verification"
                 task.description = "Runs kotachi, the whole-program Kotlin linter, on this build."
                 task.notCompatibleWithConfigurationCache("the kotachiModel tasks inspect projects when they run")
-                task.format.convention("text")
                 task.buildRoot.set(buildRoot)
                 task.modelDir.set(modelDir)
                 task.distributionHome.set(root.providers.gradleProperty("kotachi.home"))
@@ -52,7 +51,7 @@ class KotachiPlugin : Plugin<Settings> {
     }
 
     private fun modelTasks(root: Project): List<String> =
-        root.allprojects.map { if (it.path == ":") ":kotachiModel" else "${it.path}:kotachiModel" }.sorted()
+        root.allprojects.map { "${it.path.removeSuffix(":")}:kotachiModel" }
 
     /** Writes the bundled init script where Gradle can apply it, unless the same text is already there. */
     private fun installInitScript(dir: File): File {
