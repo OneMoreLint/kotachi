@@ -1,0 +1,67 @@
+# detekt for kotachi's own sources: detekt's defaults plus the overrides below, each with
+# its reason. `./gradlew check` runs it with type resolution (detektMain, detektTest) and
+# fails on any finding. Complexity findings that predate detekt are frozen per module in
+# baseline-<module>.xml; new code meets the defaults.
+
+style:
+  MaxLineLength:
+    # kotachi-style LineLength below checks every line, string literals included; this
+    # rule skips those, like ktlint does.
+    active: false
+  ReturnCount:
+    # A rule is a list of guards: each early `return` or `continue` is one named
+    # false-positive exclusion with its own fixture variant. One exit would nest them.
+    active: false
+  LoopWithTooManyJumpStatements:
+    # Same guard style inside loops over declarations and references.
+    active: false
+  ThrowsCount:
+    # Parsers of user input throw one ToolError per malformed input, each with its own message.
+    active: false
+  ForbiddenMethodCall:
+    # Determinism: these return entries in file-system or hash order. Sort the result,
+    # then mark the call `@Suppress("ForbiddenMethodCall") // sorted ...`.
+    # Hash-ordered collections are banned separately by OrderedCollectionsTest. Tests are
+    # exempt: a listing there only orders test cases, never kotachi's output.
+    active: true
+    excludes: ['**/test/**']
+    methods:
+      - reason: 'directory order depends on the file system; sort it'
+        value: 'java.nio.file.Files.walk'
+      - reason: 'directory order depends on the file system; sort it'
+        value: 'java.nio.file.Files.list'
+      - reason: 'directory order depends on the file system; sort it'
+        value: 'java.nio.file.Files.find'
+      - reason: 'directory order depends on the file system; sort it'
+        value: 'java.nio.file.Files.newDirectoryStream'
+      - reason: 'directory order depends on the file system; sort it'
+        value: 'java.io.File.list'
+      - reason: 'directory order depends on the file system; sort it'
+        value: 'java.io.File.listFiles'
+      - reason: 'directory order depends on the file system; sort it'
+        value: 'kotlin.io.walk'
+      - reason: 'directory order depends on the file system; sort it'
+        value: 'kotlin.io.path.walk'
+      - reason: 'directory order depends on the file system; sort it'
+        value: 'kotlin.io.path.listDirectoryEntries'
+      - reason: 'directory order depends on the file system; sort it'
+        value: 'kotlin.io.path.useDirectoryEntries'
+      - reason: 'directory order depends on the file system; sort it'
+        value: 'kotlin.io.path.forEachDirectoryEntry'
+      - reason: 'the map iterates in hash order; read single variables with getenv(name)'
+        value: 'java.lang.System.getenv()'
+      - reason: 'Properties iterate in hash order; read single properties by name'
+        value: 'java.lang.System.getProperties'
+  MandatoryBracesLoops:
+    # Loop bodies are blocks, like the branches of a statement `if` below.
+    active: true
+
+kotachi-style:
+  IfStatementBraces:
+    # Our own rule (detekt-rules/): a statement `if` has braced branches even on one line;
+    # an `if` whose value is used may stay `if (a) x else y`.
+    active: true
+  LineLength:
+    # Our own rule: no line over 120 characters (max_line_length in .editorconfig), string
+    # literals included; raw strings are exempt.
+    active: true

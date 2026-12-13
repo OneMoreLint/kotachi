@@ -1,0 +1,10 @@
+warning[long-file]: `Constants.kt` has 802 lines of code (limit 800)
+ --> src/main/kotlin/demo/Constants.kt:1:1
+  |
+1 | package demo
+  | ^
+   = evidence: 801 top-level declarations in this file
+   = fix: split the file along the responsibilities it mixes
+   = legit if: the file is one cohesive unit (a parser, a table of data); then add `// kotachi-ignore-file[long-file]: <why>`
+
+1 finding in 1 file

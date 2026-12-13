@@ -1,0 +1,14 @@
+Six plain helpers between the suspend function and the blocking call: the search follows at most four, so nothing is reported.
+
+--- src/main/kotlin/demo/Service.kt
+    private fun readRaw(): String = File(root, "config.txt").readText()
++++
+    private fun readRaw(): String = hop1()
+
+    private fun hop1(): String = hop2()
+
+    private fun hop2(): String = hop3()
+
+    private fun hop3(): String = hop4()
+
+    private fun hop4(): String = File(root, "config.txt").readText()

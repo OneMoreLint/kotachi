@@ -1,0 +1,8 @@
+Two lines fewer and the file is within the limit; comments and blank lines never count.
+
+--- src/main/kotlin/demo/Constants.kt
+val v800 = 800
+val v801 = 801
++++
+// val v800 = 800
+

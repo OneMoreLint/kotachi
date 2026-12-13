@@ -1,0 +1,5 @@
+Only tests call it: unwired-code reports that; this rule needs a production call.
+
+--- src/main/kotlin/demo/Main.kt
+    println(Formatter().pad("x", 4))
++++

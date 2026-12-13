@@ -1,0 +1,13 @@
+A framework-annotated class (ORM entity, serializable DTO) is read by its framework.
+
+--- src/main/kotlin/demo/Persisted.kt
+
++++
+package demo
+
+annotation class Persisted
+--- src/main/kotlin/demo/Tracker.kt
+class Tracker {
++++
+@Persisted
+class Tracker {

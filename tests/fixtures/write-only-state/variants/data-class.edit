@@ -1,0 +1,6 @@
+A data class reads its constructor properties in equals, hashCode, toString and componentN.
+
+--- src/main/kotlin/demo/Tracker.kt
+class Point(var x: Int, var y: Int)
++++
+data class Point(var x: Int, var y: Int)

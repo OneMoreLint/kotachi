@@ -1,0 +1,12 @@
+Java code may read it through its getter; kotachi does not resolve Java.
+
+--- src/main/java/demo/Mail.java
+
++++
+package demo;
+
+class Mail {
+    static String footer(MailProperties properties) {
+        return properties.getSignature();
+    }
+}

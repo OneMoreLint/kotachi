@@ -1,0 +1,7 @@
+A read in a test is a read: the test depends on the value.
+
+--- src/test/kotlin/demo/TrackerTest.kt
+        assertEquals(1, tracker.count)
++++
+        assertEquals(1, tracker.count)
+        assertEquals("a", tracker.lastEvent)

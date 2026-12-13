@@ -1,0 +1,9 @@
+`@Suppress("kotachi:blocking-in-async")` on the function, with a comment saying why, silences it.
+
+--- src/main/kotlin/demo/Service.kt
+    // Direct: a real sleep inside a suspend function.
+    suspend fun poll(): Int {
++++
+    // Called once at startup, before the dispatcher serves requests.
+    @Suppress("kotachi:blocking-in-async")
+    suspend fun poll(): Int {

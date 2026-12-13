@@ -1,0 +1,10 @@
+`@Suppress("kotachi:time-in-test")` on the call itself, with a comment saying why, silences it.
+
+--- src/test/kotlin/demo/CacheTest.kt
+        delay(10)
+        assertEquals(1, 1)
++++
+        // Measures how long a real delay takes on this machine.
+        @Suppress("kotachi:time-in-test")
+        delay(10)
+        assertEquals(1, 1)

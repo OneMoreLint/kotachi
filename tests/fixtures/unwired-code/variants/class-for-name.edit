@@ -1,0 +1,7 @@
+A class named in a string literal (`Class.forName`) is loaded reflectively.
+
+--- app/src/main/kotlin/demo/app/Main.kt
+    println(over(41))
++++
+    println(over(41))
+    println(Class.forName("demo.core.Formatter"))

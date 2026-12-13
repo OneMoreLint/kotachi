@@ -1,0 +1,11 @@
+warning[package-cycle]: packages `demo.billing`, `demo.orders` depend on each other in a cycle
+ --> src/main/kotlin/demo/billing/Invoice.kt:8:34
+  |
+8 | class Invoice(private val order: Order) {
+  |                                  ^^^^^
+   = evidence: `demo.billing` -> `demo.orders`: `demo.orders.Order` used at src/main/kotlin/demo/billing/Invoice.kt:8:34
+   = evidence: `demo.orders` -> `demo.billing`: `demo.billing.taxRate` used at src/main/kotlin/demo/orders/Order.kt:7:43
+   = fix: move what both packages need into a package they both depend on, or merge the packages
+   = legit if: the packages are one component split across subpackages on purpose; then add `// kotachi-ignore[package-cycle]: <why>` above line 8 of `src/main/kotlin/demo/billing/Invoice.kt`
+
+1 finding in 1 file

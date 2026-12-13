@@ -1,0 +1,63 @@
+# unwired-code
+
+**Profile:** slop · **Category:** Dead code
+
+Production declarations that nothing reachable from an entry point uses. kotachi marks
+everything reachable from the build's roots, follows uses across every module and source
+set, and reports what is left: one finding per dead cluster (code that only dead code
+refers to), and a separate finding for code that only tests use.
+
+Agents leave code behind when they replace an approach halfway: the old helper, the
+second overload, the class that was going to be wired in. It compiles, its tests pass, and
+nothing calls it.
+
+```text
+error[unwired-code]: function `isEven` and 1 more declaration are never used: only dead code refers to them
+ --> core/src/main/kotlin/demo/core/Cycle.kt:4:5
+  |
+4 | fun isEven(n: Int): Boolean = if (n == 0) true else isOdd(n - 1)
+  |     ^^^^^^
+   = evidence: entry points considered: main function: 2 declarations, first `main` at app/src/main/kotlin/demo/app/Main.kt:22:5; …
+   = evidence: cluster member function `isEven` at core/src/main/kotlin/demo/core/Cycle.kt:4:5 (used only by `isOdd` at core/src/main/kotlin/demo/core/Cycle.kt:6:53)
+   = evidence: cluster member function `isOdd` at core/src/main/kotlin/demo/core/Cycle.kt:6:5 (used only by `isEven` at core/src/main/kotlin/demo/core/Cycle.kt:4:53)
+   = fix: delete `isEven`, `isOdd` together, or use function `isEven` from production code
+   = legit if: code kotachi cannot see calls it (reflection, a framework, another build); then add `// kotachi-ignore[unwired-code]: <who calls it>` above it
+```
+
+## Entry points
+
+- `main` functions and the Gradle `application` main class;
+- the public API of published modules (`maven-publish`, `java-gradle-plugin`, vanniktech
+  publish, plugin-publish, or explicit API mode), and of every module when some are left out
+  with `--exclude`;
+- declarations with a framework annotation (anything outside Kotlin's, the JDK's and the
+  common nullness/visibility annotation packages, plus `@PostConstruct`, `@PreDestroy` and
+  `@Resource`), and properties of such classes;
+- names that appear in Java sources, in resources (`META-INF/services`, Spring and other
+  configuration), or in Kotlin string literals (`Class.forName("…")`);
+- Android: classes named in the module's manifests (`android:name`, `backupAgent`,
+  `targetActivity`, …) and the instrumentation runner; names in the source sets of the flavors
+  and build types kotachi does not analyze (it analyzes one debug variant).
+- `expect`/`actual`/`external` declarations and top-level operators.
+
+A live member keeps its class alive, not the other way round. A live class keeps alive what
+the runtime calls without a reference: enum entries, companions, constructor properties,
+operators, overrides of live or external members, and properties that register themselves
+with their class (`val byName = index(...)` in table DSLs).
+
+## When it stays silent
+
+Each guard has a variant in [`tests/fixtures/unwired-code/variants/`](../../tests/fixtures/unwired-code/variants/):
+
+- generated code (generated source roots, `@generated`/`DO NOT EDIT` headers) is never reported; references from it count as uses, with a flag;
+- `@VisibleForTesting` declarations are not reported as test-only;
+- test-support modules (named `*-tests`, `testing`, `test-utils`, … or used only by other modules' tests) are test code;
+- `@Suppress("unused")` with a reason, and `kotachi-ignore` with a reason, silence it.
+
+A `@file:Suppress("unused")` (or the like) without a reason is itself reported once, at the
+annotation, with the number of unreachable declarations it hides.
+
+## Fix
+
+Delete the cluster. If the code was meant to be used, wire it in from production code. For
+test-only code, move it into the test source set, or call it from production code.

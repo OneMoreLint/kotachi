@@ -1,0 +1,1 @@
+- error[unwired-code]: class `ShortHandler` is never used: nothing reachable from an entry point refers to it

@@ -1,0 +1,7 @@
+A reading kept for logging is not asserted on.
+
+--- src/test/kotlin/demo/CacheTest.kt
+        assertTrue(System.nanoTime() - start < 50_000_000)
++++
+        println(System.nanoTime() - start)
+        assertTrue(start != 0L)

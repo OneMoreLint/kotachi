@@ -1,0 +1,5 @@
+A class named in a resource file (a service loader registration) is instantiated reflectively.
+
+--- core/src/main/resources/META-INF/services/demo.core.Handler
++++
+demo.core.Formatter

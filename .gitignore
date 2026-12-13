@@ -1,0 +1,11 @@
+.gradle/
+.kotlin/
+build/
+/dist/
+*.iml
+.idea/
+/scripts/corpus/work/
+/scripts/corpus/results/raw/
+.DS_Store
+__pycache__/
+/docs/decisions/

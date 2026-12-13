@@ -1,0 +1,2 @@
++ error[unwired-code]: function `Table.index` is never used: nothing reachable from an entry point refers to it
++ error[unwired-code]: property `Users.byName` is never used: nothing reachable from an entry point refers to it

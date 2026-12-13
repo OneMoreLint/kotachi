@@ -1,0 +1,10 @@
+A setter with a body does something on every assignment.
+
+--- src/main/kotlin/demo/Tracker.kt
+    var lastEvent: String? = null
++++
+    var lastEvent: String? = null
+        set(value) {
+            println("event: $value")
+            field = value
+        }

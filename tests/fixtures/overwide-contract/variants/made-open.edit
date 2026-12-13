@@ -1,0 +1,10 @@
+An open member's signature belongs to its overriders as well.
+
+--- src/main/kotlin/demo/Greeting.kt
+class Formatter {
+    // Reported: a member called with non-null values only.
+    fun pad(text: String?, width: Int): String = (text ?: "").padStart(width)
++++
+open class Formatter {
+    // Reported: a member called with non-null values only.
+    open fun pad(text: String?, width: Int): String = (text ?: "").padStart(width)

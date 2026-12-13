@@ -1,0 +1,25 @@
+An interface property assigned through the interface is stored and read by its implementation.
+
+--- src/main/kotlin/demo/Tracker.kt
+class Tracker {
+    // Reported: assigned on every call, never read.
+    var lastEvent: String? = null
++++
+interface Events {
+    var lastEvent: String?
+}
+
+class Tracker : Events {
+    override var lastEvent: String? = null
+--- src/main/kotlin/demo/Tracker.kt
+        lastEvent = event
+        count++
++++
+        count++
+        println(lastEvent)
+--- src/main/kotlin/demo/Main.kt
+    tracker.record("start")
++++
+    val events: Events = tracker
+    events.lastEvent = "start"
+    tracker.record("start")

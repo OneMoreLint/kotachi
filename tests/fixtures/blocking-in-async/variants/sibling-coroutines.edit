@@ -1,0 +1,17 @@
+Two coroutine bodies in the same function are checked and reported independently.
+
+--- src/main/kotlin/demo/Service.kt
+    fun start() {
+        scope.launch {
+            File(root, "out.txt").writeText("started")
+        }
+    }
++++
+    fun start() {
+        scope.launch {
+            File(root, "out.txt").writeText("started")
+        }
+        scope.launch {
+            Thread.sleep(50)
+        }
+    }

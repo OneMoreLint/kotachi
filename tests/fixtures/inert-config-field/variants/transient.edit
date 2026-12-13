@@ -1,0 +1,6 @@
+A field serializers skip on purpose is no setting.
+
+--- src/main/kotlin/demo/Config.kt
+    val timeoutSeconds: Int = 30,
++++
+    @Transient val timeoutSeconds: Int = 30,

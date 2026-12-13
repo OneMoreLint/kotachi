@@ -1,0 +1,1 @@
+- error[overwide-contract]: `text` of `Formatter.pad` admits `null`, but no call passes it

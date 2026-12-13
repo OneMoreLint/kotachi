@@ -1,0 +1,14 @@
+A framework-annotated interface may be implemented by the framework at run time.
+
+--- src/main/kotlin/demo/Remote.kt
+
++++
+package demo
+
+annotation class Remote
+--- src/main/kotlin/demo/Services.kt
+// Reported: one implementation, no test double.
+interface UserRepository {
++++
+@Remote
+interface UserRepository {

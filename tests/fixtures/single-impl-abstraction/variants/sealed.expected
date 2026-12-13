@@ -1,0 +1,1 @@
+- warning[single-impl-abstraction]: abstract class `BaseHandler` has one implementation, `GreetingHandler`, and no test double

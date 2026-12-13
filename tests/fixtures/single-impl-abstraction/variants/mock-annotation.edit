@@ -1,0 +1,13 @@
+A test field annotated @MockK, @Mock or @MockBean of the interface's type is a test double.
+
+--- src/test/kotlin/demo/UserTest.kt
+
++++
+package demo
+
+annotation class MockK
+
+class UserTest {
+    @MockK
+    lateinit var users: UserRepository
+}

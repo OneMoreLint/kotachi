@@ -1,0 +1,6 @@
+An implementation that is open for subclasses stands for a hierarchy.
+
+--- src/main/kotlin/demo/Services.kt
+class GreetingHandler : BaseHandler() {
++++
+open class GreetingHandler : BaseHandler() {

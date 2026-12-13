@@ -1,0 +1,6 @@
+A suspend function whose every caller already runs it on the IO dispatcher is not reported.
+
+--- src/main/kotlin/demo/Main.kt
+    println(text + service.poll() + service.loadConfig() + service.loadOffloaded())
++++
+    println(text + service.poll() + kotlinx.coroutines.withContext(Dispatchers.IO) { service.loadConfig() } + service.loadOffloaded())

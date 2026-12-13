@@ -1,0 +1,11 @@
+A Kotlin class that Java sources name is used by code Kotlin analysis cannot see.
+
+--- core/src/main/java/demo/core/Bridge.java
++++
+package demo.core;
+
+public final class Bridge {
+    public static String shortHandler() {
+        return new ShortHandler().handle((short) 1);
+    }
+}

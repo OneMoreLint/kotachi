@@ -1,0 +1,91 @@
+error[unwired-code]: class `Formatter` is never used: nothing reachable from an entry point refers to it (with 2 members)
+ --> core/src/main/kotlin/demo/core/Cycle.kt:8:7
+  |
+8 | class Formatter(private val prefix: String) {
+  |       ^^^^^^^^^
+   = evidence: entry points considered: framework annotation `Event` at app/src/main/kotlin/demo/app/Main.kt:12:12; main function: 2 declarations, first `main` at app/src/main/kotlin/demo/app/Main.kt:22:5; named in a resource or string `MyPlugin` at app/src/main/kotlin/demo/app/Main.kt:18:7
+   = evidence: members of `Formatter` that go with it: `format`, `formatAll`
+   = fix: delete class `Formatter` and its members, or wire it in from production code
+   = legit if: code kotachi cannot see calls it (reflection, a framework, another build); then add `// kotachi-ignore[unwired-code]: <who calls it>` above it
+
+error[unwired-code]: class `ShortHandler` is never used: nothing reachable from an entry point refers to it
+  --> core/src/main/kotlin/demo/core/Handlers.kt:13:7
+   |
+13 | class ShortHandler : Handler<Short> {
+   |       ^^^^^^^^^^^^
+   = evidence: entry points considered: framework annotation `Event` at app/src/main/kotlin/demo/app/Main.kt:12:12; main function: 2 declarations, first `main` at app/src/main/kotlin/demo/app/Main.kt:22:5; named in a resource or string `MyPlugin` at app/src/main/kotlin/demo/app/Main.kt:18:7
+   = fix: delete class `ShortHandler`, or wire it in from production code
+   = legit if: code kotachi cannot see calls it (reflection, a framework, another build); then add `// kotachi-ignore[unwired-code]: <who calls it>` above it
+
+error[unwired-code]: function `formatForTest` is only referenced from tests (1 reference)
+  --> core/src/main/kotlin/demo/core/Cycle.kt:14:5
+   |
+14 | fun formatForTest(text: String): String = "[test] $text"
+   |     ^^^^^^^^^^^^^
+   = evidence: no production code reachable from an entry point refers to it
+   = evidence: test references: core/src/test/kotlin/demo/core/CoreTest.kt:9:34
+   = fix: move function `formatForTest` into the test source set next to the tests that use it, or use it from production code
+   = legit if: it is a deliberate test seam; then annotate it `@VisibleForTesting`
+
+error[unwired-code]: function `isEven` and 1 more declaration are never used: only dead code refers to them
+ --> core/src/main/kotlin/demo/core/Cycle.kt:4:5
+  |
+4 | fun isEven(n: Int): Boolean = if (n == 0) true else isOdd(n - 1)
+  |     ^^^^^^
+   = evidence: entry points considered: framework annotation `Event` at app/src/main/kotlin/demo/app/Main.kt:12:12; main function: 2 declarations, first `main` at app/src/main/kotlin/demo/app/Main.kt:22:5; named in a resource or string `MyPlugin` at app/src/main/kotlin/demo/app/Main.kt:18:7
+   = evidence: cluster member function `isEven` at core/src/main/kotlin/demo/core/Cycle.kt:4:5 (used only by `isOdd` at core/src/main/kotlin/demo/core/Cycle.kt:6:53)
+   = evidence: cluster member function `isOdd` at core/src/main/kotlin/demo/core/Cycle.kt:6:5 (used only by `isEven` at core/src/main/kotlin/demo/core/Cycle.kt:4:53)
+   = fix: delete `isEven`, `isOdd` together, or use function `isEven` from production code
+   = legit if: code kotachi cannot see calls it (reflection, a framework, another build); then add `// kotachi-ignore[unwired-code]: <who calls it>` above it
+
+error[unwired-code]: function `over` is never used: nothing reachable from an entry point refers to it
+  --> core/src/main/kotlin/demo/core/Handlers.kt:19:5
+   |
+19 | fun over(value: String): String = value + "!"
+   |     ^^^^
+   = evidence: entry points considered: framework annotation `Event` at app/src/main/kotlin/demo/app/Main.kt:12:12; main function: 2 declarations, first `main` at app/src/main/kotlin/demo/app/Main.kt:22:5; named in a resource or string `MyPlugin` at app/src/main/kotlin/demo/app/Main.kt:18:7
+   = fix: delete function `over`, or wire it in from production code
+   = legit if: code kotachi cannot see calls it (reflection, a framework, another build); then add `// kotachi-ignore[unwired-code]: <who calls it>` above it
+
+error[unwired-code]: function `retired` is never used: nothing reachable from an entry point refers to it
+ --> core/src/main/kotlin/demo/core/Retired.kt:4:5
+  |
+4 | fun retired(): String = "a directive without a reason silences nothing"
+  |     ^^^^^^^
+   = evidence: entry points considered: framework annotation `Event` at app/src/main/kotlin/demo/app/Main.kt:12:12; main function: 2 declarations, first `main` at app/src/main/kotlin/demo/app/Main.kt:22:5; named in a resource or string `MyPlugin` at app/src/main/kotlin/demo/app/Main.kt:18:7
+   = fix: delete function `retired`, or wire it in from production code
+   = legit if: code kotachi cannot see calls it (reflection, a framework, another build); then add `// kotachi-ignore[unwired-code]: <who calls it>` above it
+
+error[unwired-code]: function `retiredAnnotated` is never used: nothing reachable from an entry point refers to it
+ --> core/src/main/kotlin/demo/core/Retired.kt:7:5
+  |
+7 | fun retiredAnnotated(): String = "an annotation without a reason silences nothing"
+  |     ^^^^^^^^^^^^^^^^
+   = evidence: entry points considered: framework annotation `Event` at app/src/main/kotlin/demo/app/Main.kt:12:12; main function: 2 declarations, first `main` at app/src/main/kotlin/demo/app/Main.kt:22:5; named in a resource or string `MyPlugin` at app/src/main/kotlin/demo/app/Main.kt:18:7
+   = fix: delete function `retiredAnnotated`, or wire it in from production code
+   = legit if: code kotachi cannot see calls it (reflection, a framework, another build); then add `// kotachi-ignore[unwired-code]: <who calls it>` above it
+
+error[unwired-code]: function `helper` is never used: nothing reachable from an entry point refers to it
+ --> tool/src/main/kotlin/demo/util/Util.kt:3:5
+  |
+3 | fun helper(): String = "tool helper"
+  |     ^^^^^^
+   = evidence: entry points considered: framework annotation `Event` at app/src/main/kotlin/demo/app/Main.kt:12:12; main function: 2 declarations, first `main` at app/src/main/kotlin/demo/app/Main.kt:22:5; named in a resource or string `MyPlugin` at app/src/main/kotlin/demo/app/Main.kt:18:7
+   = fix: delete function `helper`, or wire it in from production code
+   = legit if: code kotachi cannot see calls it (reflection, a framework, another build); then add `// kotachi-ignore[unwired-code]: <who calls it>` above it
+
+error[unwired-code]: `@file:Suppress("unused")` hides 2 unreachable declarations and gives no reason
+ --> core/src/main/kotlin/demo/core/Legacy.kt:1:1
+  |
+1 | @file:Suppress("unused")
+  | ^^^^^^^^^^^^^^^^^^^^^^^^
+   = evidence: hidden: `legacyEntry` at core/src/main/kotlin/demo/core/Legacy.kt:5:5, `legacyHelper` at core/src/main/kotlin/demo/core/Legacy.kt:7:13
+   = fix: delete the hidden declarations, or wire them in and remove the suppression
+   = legit if: the file is kept for callers kotachi cannot see; then say who in a comment on the line above the annotation
+
+note: kotachi-ignore[unwired-code] has no reason and is ignored; write `: <why>` after it
+  --> core/src/main/kotlin/demo/core/Retired.kt:3:1
+note: @Suppress("kotachi:unwired-code") has no reason and is ignored; put a comment saying why on the line above it
+  --> core/src/main/kotlin/demo/core/Retired.kt:6:1
+
+9 findings in 5 files

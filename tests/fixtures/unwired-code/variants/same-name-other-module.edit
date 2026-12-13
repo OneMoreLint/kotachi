@@ -1,0 +1,7 @@
+`demo.util.helper` exists in two modules; using the one in `tool` must not count for the one in `app`.
+
+--- tool/src/main/kotlin/demo/tool/Tool.kt
+    println("tool")
++++
+    println("tool")
+    println(demo.util.helper())

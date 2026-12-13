@@ -1,0 +1,12 @@
+Java code may implement it; kotachi does not resolve Java.
+
+--- src/main/java/demo/JavaUsers.java
+
++++
+package demo;
+
+class JavaUsers implements UserRepository {
+    public String find(int id) {
+        return "java" + id;
+    }
+}

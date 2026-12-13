@@ -1,0 +1,14 @@
+Moving the shared constant out of billing breaks the cycle.
+
+--- src/main/kotlin/demo/orders/Order.kt
+import demo.billing.taxRate
+
+// orders -> billing
+class Order(val amount: Int) {
+    fun withTax(): Double = amount * (1 + taxRate)
+}
++++
+// orders depends on nothing
+class Order(val amount: Int) {
+    fun withTax(): Double = amount * 1.2
+}

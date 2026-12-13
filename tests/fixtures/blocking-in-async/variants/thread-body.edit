@@ -1,0 +1,14 @@
+A plain thread is not a coroutine: blocking in `thread { }` is not reported.
+
+--- src/main/kotlin/demo/Service.kt
+    fun start() {
+        scope.launch {
+            File(root, "out.txt").writeText("started")
+        }
+    }
++++
+    fun start() {
+        kotlin.concurrent.thread {
+            File(root, "out.txt").writeText("started")
+        }
+    }

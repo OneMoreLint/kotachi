@@ -1,0 +1,21 @@
+error[overwide-contract]: `text` of `Formatter.pad` admits `null`, but no call passes it
+  --> src/main/kotlin/demo/Greeting.kt:28:13
+   |
+28 |     fun pad(text: String?, width: Int): String = (text ?: "").padStart(width)
+   |             ^^^^^^^^^^^^^
+   = evidence: 1 production call and 1 test call pass a value whose type rules out `null`: src/main/kotlin/demo/Main.kt:13:25, src/test/kotlin/demo/GreetingTest.kt:10:42
+   = evidence: `Formatter.pad` is not overridable, not passed around as a value, and not public API of a published module
+   = fix: change `text: String?` to `text: String` and delete the null handling of `text` in `Formatter.pad`
+   = legit if: callers kotachi cannot see (Java, reflection, another build) pass null; then say so with `// kotachi-ignore[overwide-contract]: <who passes null>`
+
+error[overwide-contract]: `name` of `greet` admits `null`, but no call passes it
+ --> src/main/kotlin/demo/Greeting.kt:4:11
+  |
+4 | fun greet(name: String?): String = "hello, " + (name ?: "stranger")
+  |           ^^^^^^^^^^^^^
+   = evidence: 2 production calls and 1 test call pass a value whose type rules out `null`: src/main/kotlin/demo/Main.kt:4:13, src/main/kotlin/demo/Main.kt:5:13, src/test/kotlin/demo/GreetingTest.kt:9:36
+   = evidence: `greet` is not overridable, not passed around as a value, and not public API of a published module
+   = fix: change `name: String?` to `name: String` and delete the null handling of `name` in `greet`
+   = legit if: callers kotachi cannot see (Java, reflection, another build) pass null; then say so with `// kotachi-ignore[overwide-contract]: <who passes null>`
+
+2 findings in 1 file

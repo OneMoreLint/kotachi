@@ -1,0 +1,458 @@
+// Written by kotachi and passed with --init-script; never copied into the project.
+//
+// Registers a `kotachiModel` task in every project that writes the build model kotachi
+// analyzes (Kotlin compilations, their sources, classpath and compiler options) as JSON
+// into the directory given by -Pkotachi.modelDir. It changes no other task, compiles
+// nothing itself, and only depends on the tasks that generate Kotlin sources.
+import groovy.json.JsonOutput
+import org.gradle.api.artifacts.component.ProjectComponentIdentifier
+
+def modelDir = gradle.startParameter.projectProperties.get('kotachi.modelDir')
+def kotachiVersion = gradle.startParameter.projectProperties.get('kotachi.version')
+if (modelDir == null) {
+    return
+}
+
+// Gradle plugin id -> Kotlin compiler plugin id, for plugins whose options the Kotlin
+// Gradle plugin does not expose on the compile task.
+def compilerPluginOf = [
+    'org.jetbrains.kotlin.plugin.serialization': 'org.jetbrains.kotlinx.serialization',
+    'org.jetbrains.kotlin.plugin.allopen'      : 'org.jetbrains.kotlin.allopen',
+    'org.jetbrains.kotlin.plugin.spring'       : 'org.jetbrains.kotlin.allopen',
+    'org.jetbrains.kotlin.plugin.noarg'        : 'org.jetbrains.kotlin.noarg',
+    'org.jetbrains.kotlin.plugin.jpa'          : 'org.jetbrains.kotlin.noarg',
+    'org.jetbrains.kotlin.plugin.compose'      : 'androidx.compose.compiler.plugins.kotlin',
+    'org.jetbrains.kotlin.plugin.parcelize'    : 'org.jetbrains.kotlin.parcelize',
+    'org.jetbrains.kotlin.plugin.power-assert' : 'org.jetbrains.kotlin.powerassert',
+    'org.jetbrains.kotlin.plugin.sam.with.receiver': 'org.jetbrains.kotlin.samWithReceiver',
+    'org.jetbrains.kotlin.plugin.assignment'   : 'org.jetbrains.kotlin.assignment',
+    'org.jetbrains.kotlin.plugin.lombok'       : 'org.jetbrains.kotlin.lombok',
+    'org.gradle.kotlin.kotlin-dsl'             : 'org.jetbrains.kotlin.samWithReceiver',
+]
+def libraryPlugins = ['maven-publish', 'java-gradle-plugin', 'com.vanniktech.maven.publish', 'com.gradle.plugin-publish']
+def unsupportedPlugins = [
+    'org.jetbrains.kotlin.multiplatform': 'Kotlin Multiplatform',
+    'org.jetbrains.kotlin.js'           : 'Kotlin/JS',
+]
+def androidPlugins = ['com.android.application', 'com.android.library', 'com.android.dynamic-feature', 'com.android.test']
+def androidAppPlugins = ['com.android.application', 'com.android.dynamic-feature', 'com.android.test']
+
+// Kotlin on Android: the Kotlin Android plugin, or the Android Gradle plugin's built-in Kotlin (AGP 9).
+def isAndroidKotlin = { Project p ->
+    androidPlugins.any { p.pluginManager.hasPlugin(it) } &&
+        (p.extensions.findByName('kotlin')?.getClass()?.name?.contains('KotlinAndroidProjectExtension') ?: false)
+}
+def isKotlinProject = { Project p -> p.pluginManager.hasPlugin('org.jetbrains.kotlin.jvm') || isAndroidKotlin(p) }
+// Projects kotachi reads from source: Kotlin ones, and plain Java ones whose classes Kotlin code uses.
+def isSourceProject = { Project p ->
+    (isKotlinProject(p) || p.pluginManager.hasPlugin('java')) && !unsupportedPlugins.keySet().any { p.pluginManager.hasPlugin(it) }
+}
+
+def unitPath = { Project p, String sourceSet -> p.path + '/' + sourceSet }
+
+def hasAnnotationProcessors = { Project p, sourceSet ->
+    def processors = p.configurations.findByName(sourceSet.annotationProcessorConfigurationName)
+    processors != null && !processors.allDependencies.isEmpty()
+}
+
+def cachedBuildIndex = null
+def buildIndexOf = { Project root ->
+    synchronized (gradle) {
+        if (cachedBuildIndex == null) {
+            def sourceProjects = new TreeSet()
+            def buildPrefixes = [:]
+            root.allprojects.sort(false) { it.path }.each { Project p ->
+                if (isSourceProject(p)) {
+                    sourceProjects << p.path
+                }
+                buildPrefixes[p] = p.layout.buildDirectory.get().asFile.canonicalPath + File.separator
+            }
+            cachedBuildIndex = [sourceProjects: sourceProjects, buildPrefixes: buildPrefixes]
+        }
+        cachedBuildIndex
+    }
+}
+
+// A compilation's external classpath and the source-set units it depends on. [ownSourceSet] is the
+// kotachi name of the compilation; [javaSourceSet] its Gradle source set, if it has one.
+def classpathOf = { Project project, configuration, javaSourceSet, String ownSourceSet, boolean android ->
+    def index = buildIndexOf(project.rootProject)
+    def sourceProjects = index.sourceProjects
+    def isSourceComponent = { id ->
+        id instanceof ProjectComponentIdentifier && sourceProjects.contains(id.projectPath) && id.build.buildPath == ':'
+    }
+    def external = configuration.incoming.artifactView { view ->
+        view.lenient(false)
+        if (android) {
+            // Classes jars of AARs, the form the Kotlin compiler reads them in.
+            view.attributes { it.attribute(Attribute.of('artifactType', String), 'android-classes-jar') }
+        }
+        view.componentFilter { !isSourceComponent(it) }
+    }.files
+    // Gradle's order: the first jar that has a class wins, as in the compiler.
+    def classpath = external.files.collect { it.canonicalPath }
+    def dependencies = new TreeSet()
+    configuration.incoming.resolutionResult.allComponents.each { component ->
+        def id = component.id
+        if (isSourceComponent(id) && id.projectPath != project.path) {
+            // `testFixtures(project(":x"))` selects the fixtures variant and, through it, the main one.
+            component.variants.each { v ->
+                def fixtures = v.capabilities.any { c -> c.name.endsWith('-test-fixtures') }
+                dependencies << (id.projectPath + '/' + (fixtures ? 'testFixtures' : 'main'))
+            }
+        }
+    }
+    // Plugins such as jmh put other source sets' classes and their dependencies on a source set's
+    // classpath directly, not through its configuration.
+    if (javaSourceSet != null) {
+        def outputsOf = [:]
+        project.extensions.getByName('sourceSets').each { other -> other.output.files.each { outputsOf[it.canonicalPath] = other.name } }
+        def buildPrefixes = index.buildPrefixes.values()
+        def known = classpath as TreeSet
+        javaSourceSet.compileClasspath.files.each { file ->
+            def path = file.canonicalPath
+            def sourceSet = outputsOf[path]
+            if (sourceSet != null) {
+                if (sourceSet != ownSourceSet) {
+                    dependencies << unitPath(project, sourceSet)
+                }
+            } else if (!known.contains(path) && !buildPrefixes.any { path.startsWith(it) }) {
+                classpath << path
+                known << path
+            }
+        }
+    }
+    [classpath, dependencies.sort(false)]
+}
+
+// The one Android variant kotachi analyzes: the first debug variant by name (`debug`, `demoDebug`).
+def androidVariant = { Project p ->
+    p.extensions.getByName('kotlin').target.compilations*.name.findAll { it == 'debug' || it.endsWith('Debug') }.sort().find()
+}
+
+// Kotlin compilation name -> kotachi source set: the variant is `main`, its tests `test` and `androidTest`.
+def androidSourceSetOf = { String variant, String compilation ->
+    [(variant): 'main', (variant + 'UnitTest'): 'test', (variant + 'AndroidTest'): 'androidTest'][compilation]
+}
+
+// The task that writes a variant's compile-time R class jar.
+def rTaskOf = { Project p, String variant ->
+    def name = variant.capitalize()
+    def app = androidAppPlugins.any { p.pluginManager.hasPlugin(it) } && !variant.endsWith('AndroidTest')
+    p.tasks.findByName(app ? "process${name}Resources" : "generate${name}RFile")
+}
+
+// Source directories of each Android variant and its tests, handwritten and generated (BuildConfig,
+// view binding, KSP), as the Android Gradle plugin's variant API reports them: project path ->
+// Kotlin compilation name -> directory providers, which also carry the tasks that generate them.
+def androidSources = Collections.synchronizedMap([:])
+def recordAndroidSources = { Project p, String compilation, sources ->
+    if (sources == null) {
+        return
+    }
+    def dirs = []
+    for (kind in ['java', 'kotlin']) {
+        def directories = sources.hasProperty(kind) ? sources."$kind" : null
+        if (directories != null) {
+            dirs << directories.all
+        }
+    }
+    androidSources.computeIfAbsent(p.path) { Collections.synchronizedMap([:]) }[compilation] = dirs
+}
+
+// Class names an Android manifest declares (components, the application, backup agents), made absolute.
+def manifestNames = { File manifest, String namespace ->
+    if (!manifest.isFile()) {
+        return []
+    }
+    def text = manifest.text
+    def pkg = namespace ?: ((text =~ /\bpackage\s*=\s*["']([^"']+)["']/).with { it.find() ? it.group(1) : '' })
+    def names = []
+    def attribute = /android:(name|backupAgent|targetActivity|manageSpaceActivity|parentActivityName|appComponentFactory)\s*=\s*["']([^"']+)["']/
+    (text =~ attribute).each { all, key, value ->
+        if (value.startsWith('.')) {
+            if (!pkg.isEmpty()) {
+                names << pkg + value
+            }
+        } else if (!value.contains('.')) {
+            if (!pkg.isEmpty()) {
+                names << pkg + '.' + value
+            }
+        } else {
+            names << value
+        }
+    }
+    names
+}
+
+gradle.allprojects { Project project ->
+    androidPlugins.each { id ->
+        project.pluginManager.withPlugin(id) {
+            def components = project.extensions.getByName('androidComponents')
+            components.onVariants(components.selector().all()) { variant ->
+                recordAndroidSources(project, variant.name, variant.sources)
+                // AGP 9 names tests host and device tests; AGP 8 names them unit and Android tests.
+                def unitTest = variant.hasProperty('hostTests') ? variant.hostTests?.get('UnitTest') :
+                    (variant.hasProperty('unitTest') ? variant.unitTest : null)
+                def androidTest = variant.hasProperty('deviceTests') ? variant.deviceTests?.get('AndroidTest') :
+                    (variant.hasProperty('androidTest') ? variant.androidTest : null)
+                recordAndroidSources(project, variant.name + 'UnitTest', unitTest?.sources)
+                recordAndroidSources(project, variant.name + 'AndroidTest', androidTest?.sources)
+            }
+        }
+    }
+
+    project.tasks.register('kotachiModel') { Task task ->
+        task.description = 'Writes the build model kotachi analyzes.'
+        task.notCompatibleWithConfigurationCache('reads the project model when it runs')
+        task.inputs.property('kotachiVersion', kotachiVersion)
+        task.outputs.upToDateWhen { false }
+        def name = project.path == ':' ? '_root' : project.path.substring(1).replace(':', '__')
+        def out = new File(modelDir, name + '.json')
+        task.outputs.file(out)
+
+        // Generated sources (KSP, kapt, build config plugins) must exist before analysis;
+        // the compile task's sources carry the dependencies on the tasks that write them.
+        project.pluginManager.withPlugin('org.jetbrains.kotlin.jvm') {
+            def kotlin = project.extensions.getByName('kotlin')
+            kotlin.target.compilations.all { compilation ->
+                task.dependsOn(project.provider { compilation.compileTaskProvider.get().sources })
+            }
+        }
+        // Annotation processors write sources only while Java compiles, so a source set that has
+        // processors is compiled first, as KSP and kapt run before Kotlin analysis.
+        task.dependsOn(project.provider {
+            if (!isSourceProject(project) || isAndroidKotlin(project)) {
+                return []
+            }
+            project.extensions.getByName('sourceSets').findAll { hasAnnotationProcessors(project, it) }
+                .collect { project.tasks.named(it.compileJavaTaskName) }
+        })
+        // Android variants exist only after evaluation; the provider runs when the task graph is built.
+        task.dependsOn(project.provider {
+            if (!isAndroidKotlin(project)) {
+                return []
+            }
+            def variant = androidVariant(project)
+            def compilations = project.extensions.getByName('kotlin').target.compilations.findAll { androidSourceSetOf(variant, it.name) != null }
+            // A file collection keeps the providers' producer tasks as dependencies.
+            [project.files(compilations.collectMany { androidSources[project.path]?.get(it.name) ?: [] })] +
+                compilations.collect { rTaskOf(project, it.name) }.findAll { it != null }
+        })
+
+        task.doLast {
+            def model = new TreeMap()
+            model.formatVersion = 1
+            model.kotachiVersion = kotachiVersion
+            model.projectPath = project.path
+            model.projectDir = project.projectDir.canonicalPath
+            model.buildDir = project.layout.buildDirectory.get().asFile.canonicalPath
+            model.unsupported = unsupportedPlugins.findAll { id, label -> project.pluginManager.hasPlugin(id) }.collect { id, label -> label }.sort(false)
+            model.units = []
+            // The JDK the build compiles against, when it names one through a Java toolchain.
+            try {
+                def java = project.extensions.findByName('java')
+                def language = java?.toolchain?.languageVersion?.orNull
+                if (language != null) {
+                    def launcher = project.extensions.getByName('javaToolchains').launcherFor(java.toolchain).get()
+                    model.jdkVersion = language.asInt()
+                    model.jdkHome = launcher.metadata.installationPath.asFile.canonicalPath
+                }
+            } catch (Throwable ignored) {
+            }
+            def android = isAndroidKotlin(project)
+            if (!isKotlinProject(project) && isSourceProject(project)) {
+                // Java only: its sources are analyzed with the Kotlin ones, so Kotlin code that uses them resolves.
+                project.extensions.getByName('sourceSets').each { ss ->
+                    def unit = new TreeMap()
+                    unit.sourceSet = ss.name
+                    unit.javaOnly = true
+                    unit.kotlinDirs = []
+                    unit.javaDirs = ss.java.srcDirs.collect { it.canonicalPath }.sort(false)
+                    // Annotation processor output: generated, under the build directory.
+                    unit.extraKotlinDirs = hasAnnotationProcessors(project, ss) ?
+                        ss.output.generatedSourcesDirs.files.collect { it.canonicalPath }.sort(false) : []
+                    unit.resourceDirs = ss.resources.srcDirs.collect { it.canonicalPath }.sort(false)
+                    def (classpath, dependencies) =
+                        classpathOf(project, project.configurations.getByName(ss.compileClasspathConfigurationName), ss, ss.name, false)
+                    unit.classpath = classpath
+                    unit.dependencies = dependencies
+                    unit.friends = []
+                    model.units << unit
+                }
+            }
+            if (!isKotlinProject(project) || !model.unsupported.isEmpty()) {
+                out.parentFile.mkdirs()
+                out.text = JsonOutput.prettyPrint(JsonOutput.toJson(model))
+                return
+            }
+            def kotlin = project.extensions.getByName('kotlin')
+            // The Kotlin Gradle plugin's classes live in the build's class loader, not the init script's.
+            try {
+                def wrapper = kotlin.getClass().classLoader.loadClass('org.jetbrains.kotlin.gradle.plugin.KotlinPluginWrapperKt')
+                model.kotlinVersion = wrapper.getMethod('getKotlinPluginVersion', Project).invoke(null, project)
+            } catch (Throwable ignored) {
+                model.kotlinVersion = kotlin.hasProperty('coreLibrariesVersion') ? kotlin.coreLibrariesVersion : null
+            }
+            def isLibrary = libraryPlugins.any { project.pluginManager.hasPlugin(it) }
+            try {
+                if (kotlin.explicitApi != null) {
+                    isLibrary = true
+                }
+            } catch (Throwable ignored) {
+            }
+            def appliedCompilerPlugins = compilerPluginOf.findAll { id, plugin -> project.pluginManager.hasPlugin(id) }.collect { id, plugin -> plugin }
+            def mainClasses = []
+            def application = project.extensions.findByName('application')
+            if (application != null && application.mainClass.orNull != null) {
+                mainClasses << application.mainClass.get()
+            }
+            def javaSourceSets = project.extensions.findByName('sourceSets')
+            def variant = android ? androidVariant(project) : null
+            def androidExtension = android ? project.extensions.getByName('android') : null
+
+            kotlin.target.compilations.each { compilation ->
+                def sourceSetName = android ? androidSourceSetOf(variant, compilation.name) : compilation.name
+                if (sourceSetName == null) {
+                    return
+                }
+                def unit = new TreeMap()
+                unit.sourceSet = sourceSetName
+                def compileTask = compilation.compileTaskProvider.get()
+                def sourceSets = compilation.allKotlinSourceSets
+                def kotlinDirs = sourceSets.collectMany { it.kotlin.srcDirs } as TreeSet
+                def resourceDirs = sourceSets.collectMany { it.resources.srcDirs } as TreeSet
+                def javaDirs = new TreeSet()
+                def javaSourceSet = javaSourceSets?.findByName(compilation.name)
+                if (javaSourceSet != null) {
+                    javaDirs.addAll(javaSourceSet.java.srcDirs)
+                }
+                def names = []
+                def inactiveDirs = new TreeSet()
+                if (android) {
+                    // Android source sets of this kind (main and flavors, test, androidTest): their
+                    // resources and manifests. Sources come from the variant API.
+                    def ofKind = androidExtension.sourceSets.findAll { ss ->
+                        def test = ss.name.startsWith('test') ? 'test' : ss.name.startsWith('androidTest') ? 'androidTest' : 'main'
+                        test == sourceSetName
+                    }
+                    def declared = new TreeSet()
+                    ofKind.each { ss ->
+                        declared.addAll(ss.java.srcDirs)
+                        try {
+                            declared.addAll(ss.kotlin.srcDirs)
+                        } catch (Throwable ignored) {
+                        }
+                        resourceDirs.addAll(ss.res.srcDirs)
+                        resourceDirs.addAll(ss.resources.srcDirs)
+                        names.addAll(manifestNames(ss.manifest.srcFile, androidExtension.namespace ?: ''))
+                    }
+                    def runner = androidExtension.defaultConfig.testInstrumentationRunner
+                    if (sourceSetName == 'androidTest' && runner != null) {
+                        names << runner
+                    }
+                    kotlinDirs = (androidSources[project.path]?.get(compilation.name) ?: []).collectMany { it.get() }
+                        .collect { it.asFile }.findAll { it.isDirectory() } as TreeSet
+                    // Other flavors and build types: not compiled with this variant, but what they use is used.
+                    def active = kotlinDirs.collect { it.canonicalPath } as TreeSet
+                    inactiveDirs = declared.findAll { it.isDirectory() && !active.contains(it.canonicalPath) } as TreeSet
+                }
+                unit.kotlinDirs = kotlinDirs.collect { it.canonicalPath }.sort(false)
+                unit.javaDirs = javaDirs.collect { it.canonicalPath }.sort(false)
+                unit.resourceDirs = resourceDirs.collect { it.canonicalPath }.sort(false)
+                unit.referencedNames = names.unique().sort(false)
+                unit.inactiveDirs = inactiveDirs.collect { it.canonicalPath }.sort(false)
+                // Sources a generator registered on the compile task but not on a source set.
+                def extraDirs = new TreeSet()
+                if (javaSourceSet != null && hasAnnotationProcessors(project, javaSourceSet)) {
+                    extraDirs.addAll(javaSourceSet.output.generatedSourcesDirs.files.collect { it.canonicalPath })
+                }
+                (android ? [] : compileTask.sources.files).findAll { it.name.endsWith('.kt') }.each { file ->
+                    def path = file.canonicalPath
+                    if (!unit.kotlinDirs.any { path.startsWith(it + File.separator) }) {
+                        extraDirs << file.parentFile.canonicalPath
+                    }
+                }
+                unit.extraKotlinDirs = extraDirs.sort(false)
+
+                def configuration = project.configurations.getByName(compilation.compileDependencyConfigurationName)
+                def (classpath, dependencies) = classpathOf(project, configuration, javaSourceSet, sourceSetName, android)
+                unit.classpath = classpath
+                if (android) {
+                    // The platform, then the R classes of this module and of the Android modules it depends on.
+                    def boot = project.extensions.getByName('androidComponents').sdkComponents.bootClasspath.get()*.asFile
+                    def rProjects = [project] + configuration.incoming.resolutionResult.allComponents.collect { it.id }
+                        .findAll { it instanceof ProjectComponentIdentifier && it.build.buildPath == ':' }
+                        .collect { project.rootProject.findProject(it.projectPath) }
+                        .findAll { it != null && it != project && isAndroidKotlin(it) }
+                    def rTasks = rProjects.collect { rTaskOf(it, androidVariant(it)) }
+                    if (sourceSetName == 'androidTest') {
+                        rTasks.add(0, rTaskOf(project, compilation.name))
+                    }
+                    def rJars = rTasks.findAll { it != null }.collect { t -> t.outputs.files.files.find { it.name == 'R.jar' } }
+                        .findAll { it != null }
+                    unit.classpath = (boot + rJars).collect { it.canonicalPath } + unit.classpath
+                }
+                unit.dependencies = dependencies
+                def associates = new TreeSet()
+                try {
+                    compilation.allAssociatedCompilations.each { associates << it.name }
+                } catch (Throwable ignored) {
+                    try {
+                        compilation.associatedCompilations.each { associates << it.name }
+                    } catch (Throwable ignored2) {
+                    }
+                }
+                if (android) {
+                    // A variant's unit and instrumented tests compile against its own classes, internals included;
+                    // the Android Gradle plugin's built-in Kotlin does not report that association.
+                    associates = sourceSetName == 'main' ? new TreeSet() : new TreeSet(['main'])
+                }
+                def friends = associates.collect { unitPath(project, it) } as TreeSet
+                // `friendPaths` naming another project's classes grants its internals (`-Xfriend-paths`).
+                try {
+                    def buildPrefixes = buildIndexOf(project.rootProject).buildPrefixes
+                    compileTask.friendPaths.files.each { file ->
+                        def path = file.canonicalPath
+                        def owner = buildPrefixes.find { p, prefix -> p != project && path.startsWith(prefix) }?.key
+                        if (owner != null) {
+                            def classes = path.replace('\\', '/') =~ /classes\/(?:kotlin|java)\/([^\/]+)/
+                            friends << unitPath(owner, classes.find() ? classes.group(1) : 'main')
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+                unit.friends = friends.sort(false)
+
+                def options = compileTask.compilerOptions
+                unit.languageVersion = options.languageVersion.orNull?.version
+                unit.apiVersion = options.apiVersion.orNull?.version
+                try {
+                    unit.jvmTarget = options.jvmTarget.orNull?.target
+                } catch (Throwable ignored) {
+                    unit.jvmTarget = null
+                }
+                unit.optIns = (options.optIn.getOrElse([]) as List).sort(false)
+                unit.freeCompilerArgs = (options.freeCompilerArgs.getOrElse([]) as List)
+                def plugins = new TreeSet(appliedCompilerPlugins)
+                def pluginOptions = []
+                try {
+                    compileTask.pluginOptions.get().each { config ->
+                        config.allOptions().each { id, subpluginOptions ->
+                            plugins << id
+                            subpluginOptions.each { option -> pluginOptions << (id + ':' + option.key + '=' + option.value) }
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+                unit.compilerPlugins = plugins as List
+                unit.compilerPluginOptions = pluginOptions
+                unit.mainClasses = sourceSetName == 'main' ? mainClasses : []
+                unit.isLibrary = isLibrary && sourceSetName == 'main'
+                model.units << unit
+            }
+            out.parentFile.mkdirs()
+            out.text = JsonOutput.prettyPrint(JsonOutput.toJson(model))
+        }
+    }
+}

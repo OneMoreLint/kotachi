@@ -1,0 +1,45 @@
+error[fake-implementation]: `HttpWeatherApi.temperature` returns `null` under a placeholder comment
+  --> src/main/kotlin/demo/Services.kt:14:18
+   |
+14 |     override fun temperature(city: String): Double? = null
+   |                  ^^^^^^^^^^^
+   = evidence: the whole body returns `null` (at most after logging or waiting) at src/main/kotlin/demo/Services.kt:14:55
+   = evidence: the comment says: "Reported: in a real implementation this would call the weather service."
+   = evidence: production code reaches it through the member it overrides
+   = fix: implement `temperature`, or make it fail loudly (`TODO("…")` or a thrown exception) until it is implemented, so callers do not run on a fake result
+   = legit if: the constant is the real behavior (a default or a no-op by design); then reword the comment to say so, or add `// kotachi-ignore[fake-implementation]: <why>`
+
+error[fake-implementation]: `PaymentService.charge` returns `true` under a placeholder comment
+  --> src/main/kotlin/demo/Services.kt:19:17
+   |
+19 |     suspend fun charge(amount: Long): Boolean {
+   |                 ^^^^^^
+   = evidence: the whole body returns `true` (at most after logging or waiting) at src/main/kotlin/demo/Services.kt:19:47
+   = evidence: the comment says: "simulate the gateway"
+   = evidence: production code calls it (1 reference)
+   = fix: implement `charge`, or make it fail loudly (`TODO("…")` or a thrown exception) until it is implemented, so callers do not run on a fake result
+   = legit if: the constant is the real behavior (a default or a no-op by design); then reword the comment to say so, or add `// kotachi-ignore[fake-implementation]: <why>`
+
+error[fake-implementation]: `PaymentService.history` returns `listOf(Payment("p-1", 100), Payment("p-2", 250))` under a placeholder comment
+  --> src/main/kotlin/demo/Services.kt:31:9
+   |
+31 |     fun history(customer: String): List<Payment> = listOf(Payment("p-1", 100), Payment("p-2", 250)) // mock data
+   |         ^^^^^^^
+   = evidence: the whole body returns `listOf(Payment("p-1", 100), Payment("p-2", 250))` (at most after logging or waiting) at src/main/kotlin/demo/Services.kt:31:52
+   = evidence: the comment says: "mock data"
+   = evidence: production code calls it (1 reference)
+   = fix: implement `history`, or make it fail loudly (`TODO("…")` or a thrown exception) until it is implemented, so callers do not run on a fake result
+   = legit if: the constant is the real behavior (a default or a no-op by design); then reword the comment to say so, or add `// kotachi-ignore[fake-implementation]: <why>`
+
+error[fake-implementation]: `PaymentService.refund` does nothing under a placeholder comment
+  --> src/main/kotlin/demo/Services.kt:26:9
+   |
+26 |     fun refund(id: String) {
+   |         ^^^^^^
+   = evidence: the whole body is empty (at most after logging or waiting) at src/main/kotlin/demo/Services.kt:26:28
+   = evidence: the comment says: "Reported: an empty body under a TODO."
+   = evidence: production code calls it (1 reference)
+   = fix: implement `refund`, or make it fail loudly (`TODO("…")` or a thrown exception) until it is implemented, so callers do not run on a fake result
+   = legit if: the constant is the real behavior (a default or a no-op by design); then reword the comment to say so, or add `// kotachi-ignore[fake-implementation]: <why>`
+
+4 findings in 1 file

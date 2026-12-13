@@ -1,0 +1,325 @@
+name: Release
+
+# Releasing is a dispatch, not a tag push. The workflow cuts the changelog entry and stamps
+# the version, runs every check, builds the distribution, smoke-tests it on the oldest
+# supported runtime and on every OS, and only then commits, tags and publishes, so the tag
+# always points at a commit that contains its own changelog entry, and a failed run leaves
+# main untouched. Versions X.Y.Z-rc.N are published as prereleases (and skip Homebrew).
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release, without the leading v (for example 0.1.0 or 0.1.0-rc.1)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+# Two releases must never interleave: both push main.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  KTLINT_VERSION: "2.0.0"
+  KTLINT_SHA256: "863fb449dff3d682a28eef9d00efec86e7da80228a413a11d235eda7472478e5"
+
+jobs:
+  prepare:
+    name: Cut changelog & verify
+    runs-on: ubuntu-latest
+    outputs:
+      base_sha: ${{ steps.meta.outputs.base_sha }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Validate the version and record the base commit
+        id: meta
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          case "${VERSION}" in
+            v*) echo "::error::Pass the version without the leading v."; exit 1 ;;
+          esac
+          if ! printf '%s' "${VERSION}" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$'; then
+            echo "::error::'${VERSION}' is not X.Y.Z or X.Y.Z-rc.N."
+            exit 1
+          fi
+          echo "base_sha=$(git rev-parse HEAD)" >> "${GITHUB_OUTPUT}"
+          case "${VERSION}" in
+            *-rc.*) echo "prerelease=true" >> "${GITHUB_OUTPUT}" ;;
+            *)      echo "prerelease=false" >> "${GITHUB_OUTPUT}" ;;
+          esac
+
+      # Refuses to release when [Unreleased] in CHANGELOG.md says nothing.
+      - name: Cut the changelog
+        run: .github/scripts/cut-changelog.sh "${{ inputs.version }}" "$(date -u +%Y-%m-%d)"
+
+      - name: Check the version is free
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          if git rev-parse -q --verify "refs/tags/v${VERSION}" >/dev/null; then
+            echo "::error::Tag v${VERSION} already exists."
+            exit 1
+          fi
+          if gh release view "v${VERSION}" >/dev/null 2>&1; then
+            echo "::error::Release v${VERSION} already exists."
+            exit 1
+          fi
+
+      - name: Stamp the version in gradle.properties
+        run: .github/scripts/set-version.sh "${{ inputs.version }}"
+
+      - name: Extract release notes from CHANGELOG.md
+        run: .github/scripts/release-notes.sh "${{ inputs.version }}" > release-notes.md
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Format check
+        run: |
+          curl -sSfL -o "${RUNNER_TEMP}/ktlint" "https://github.com/ktlint/ktlint/releases/download/${KTLINT_VERSION}/ktlint"
+          echo "${KTLINT_SHA256}  ${RUNNER_TEMP}/ktlint" | sha256sum -c -
+          chmod +x "${RUNNER_TEMP}/ktlint"
+          "${RUNNER_TEMP}/ktlint" "semantic/src/**/*.kt" "cli/src/**/*.kt" "detekt-rules/src/**/*.kt" "*.kts" "*/*.kts"
+
+      # Compiles with warnings as errors, runs detekt, the determinism lint, fixtures and variants.
+      - name: Build, lint and test
+        run: ./gradlew build --stacktrace
+
+      - name: Dogfood
+        run: |
+          ./gradlew :cli:installDist
+          cli/build/install/kotachi/bin/kotachi check .
+
+      - name: Build the distribution
+        run: ./gradlew :cli:distTar :cli:distZip
+
+      - name: The archives carry the released version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          test -f "cli/build/distributions/kotachi-${VERSION}.tar.gz"
+          test -f "cli/build/distributions/kotachi-${VERSION}.zip"
+
+      - name: Upload prepared release files
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-patch
+          path: |
+            CHANGELOG.md
+            gradle.properties
+            release-notes.md
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Upload the distribution
+        uses: actions/upload-artifact@v7
+        with:
+          name: distribution
+          path: |
+            cli/build/distributions/kotachi-${{ inputs.version }}.tar.gz
+            cli/build/distributions/kotachi-${{ inputs.version }}.zip
+          if-no-files-found: error
+          retention-days: 1
+
+  smoke:
+    name: Smoke (${{ matrix.name }})
+    needs: prepare
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          # The oldest supported runtime on the oldest hosted Linux image.
+          - name: ubuntu-22.04, system Java 17
+            os: ubuntu-22.04
+          - name: macos
+            os: macos-latest
+          - name: windows
+            os: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.base_sha }}
+      - name: Download the distribution
+        uses: actions/download-artifact@v8
+        with:
+          name: distribution
+          path: dist
+      - uses: actions/setup-java@v6
+        if: runner.os == 'macOS'
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Smoke test (Linux, stripped environment)
+        if: runner.os == 'Linux'
+        run: |
+          set -eu
+          sudo apt-get update -q
+          sudo apt-get install -y -q openjdk-17-jdk-headless
+          sudo update-alternatives --set java "$(update-alternatives --list java | grep 17 | head -1)"
+          /usr/bin/java -version
+          export SMOKE_OLD_JAVA_HOME="${JAVA_HOME_11_X64}"
+          .github/scripts/smoke.sh "dist/kotachi-${{ inputs.version }}.tar.gz" "${{ inputs.version }}"
+          # The runner's own JAVA_HOME is Temurin 11, which install.sh rightly refuses; install on the system 17.
+          JAVA_HOME="$(dirname "$(dirname "$(readlink -f /usr/bin/java)")")" \
+            .github/scripts/test-install.sh "dist/kotachi-${{ inputs.version }}.tar.gz" "${{ inputs.version }}"
+      - name: Smoke test (macOS, Temurin 17)
+        if: runner.os == 'macOS'
+        run: |
+          set -eu
+          export SMOKE_JAVA_HOME="${JAVA_HOME_17_AARCH64:-${JAVA_HOME_17_X64}}"
+          .github/scripts/smoke.sh "dist/kotachi-${{ inputs.version }}.tar.gz" "${{ inputs.version }}"
+      - name: Smoke test (Windows launcher)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $expected = "kotachi ${{ inputs.version }}"
+          Expand-Archive "dist/kotachi-${{ inputs.version }}.zip" -DestinationPath "$env:RUNNER_TEMP\kotachi"
+          $dist = "$env:RUNNER_TEMP\kotachi\kotachi-${{ inputs.version }}"
+          $bat = "$dist\bin\kotachi.bat"
+          $env:JAVA_HOME = $env:JAVA_HOME_17_X64
+          $actual = (& $bat --version | Out-String).Trim()
+          Write-Host "kotachi reported: $actual"
+          if ($actual -ne $expected) { throw "expected '$expected'" }
+          & $bat no-such-command
+          if ($LASTEXITCODE -ne 2) { throw "unknown command exited $LASTEXITCODE, expected 2" }
+          if ($env:JAVA_HOME_11_X64) {
+            $env:KOTACHI_JAVA_HOME = $env:JAVA_HOME_11_X64
+            $oldErr = (cmd /c "`"$bat`" --version 2>&1" | Out-String)
+            if ($LASTEXITCODE -ne 2) { throw "Java 11 exited $LASTEXITCODE, expected 2: $oldErr" }
+            if ($oldErr -notmatch 'needs JDK 17') { throw "Java 11 was not explained: $oldErr" }
+            Remove-Item Env:KOTACHI_JAVA_HOME
+          }
+          $env:KOTACHI_JAVA_HOME = "$env:RUNNER_TEMP\no-such-jdk"
+          $missingErr = (cmd /c "`"$bat`" --version 2>&1" | Out-String)
+          if ($LASTEXITCODE -ne 2) { throw "missing Java exited $LASTEXITCODE, expected 2: $missingErr" }
+          if ($missingErr -notmatch 'no Java runtime found') { throw "missing Java was not explained: $missingErr" }
+          Remove-Item Env:KOTACHI_JAVA_HOME
+          exit 0
+
+  publish-release:
+    name: Commit, tag & GitHub Release
+    needs: [prepare, smoke]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Download prepared release files
+        uses: actions/download-artifact@v8
+        with:
+          name: release-patch
+          path: release-patch
+      - name: Download the distribution
+        uses: actions/download-artifact@v8
+        with:
+          name: distribution
+          path: release-assets
+      # Nothing has been pushed until here. Fails rather than rebasing if main moved
+      # meanwhile: the archives were built and tested from base_sha.
+      - name: Commit the changelog and version, and tag
+        env:
+          VERSION: ${{ inputs.version }}
+          BASE_SHA: ${{ needs.prepare.outputs.base_sha }}
+        run: |
+          if [ "$(git rev-parse HEAD)" != "${BASE_SHA}" ]; then
+            echo "::error::main moved while the release was building; re-run the workflow."
+            exit 1
+          fi
+          cp release-patch/CHANGELOG.md CHANGELOG.md
+          cp release-patch/gradle.properties gradle.properties
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add CHANGELOG.md gradle.properties
+          if git diff --cached --quiet; then
+            echo "Changelog and version were already current for ${VERSION}."
+          else
+            git commit -m "Release ${VERSION}"
+            git push origin main
+          fi
+          git tag -a "v${VERSION}" -m "${VERSION}"
+          git push origin "v${VERSION}"
+      - name: Add install.sh and checksums
+        run: |
+          cp install.sh release-assets/install.sh
+          cd release-assets
+          sha256sum kotachi-* install.sh > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Publish the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+        run: |
+          flags=()
+          if [ "${PRERELEASE}" = "true" ]; then
+            flags+=(--prerelease --latest=false)
+          fi
+          gh release create "v${VERSION}" release-assets/* \
+            --title "v${VERSION}" \
+            --notes-file release-patch/release-notes.md \
+            "${flags[@]}"
+
+  homebrew:
+    name: Update the Homebrew tap
+    needs: [prepare, publish-release]
+    if: needs.prepare.outputs.prerelease == 'false'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: v${{ inputs.version }}
+      - name: Download the distribution
+        uses: actions/download-artifact@v8
+        with:
+          name: distribution
+          path: dist
+      - name: Generate the formula
+        run: |
+          .github/scripts/homebrew-formula.sh "${{ inputs.version }}" \
+            "$(sha256sum "dist/kotachi-${{ inputs.version }}.tar.gz" | cut -d ' ' -f 1)" > kotachi.rb
+          cat kotachi.rb
+      # A write deploy key on OneMoreLint/homebrew-tap; GitHub's host key is pinned rather than trusted on first use.
+      - name: Push the formula to OneMoreLint/homebrew-tap
+        env:
+          TAP_DEPLOY_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          if [ -z "${TAP_DEPLOY_KEY}" ]; then
+            echo "::error::HOMEBREW_TAP_DEPLOY_KEY is not set; the release is published, the tap is not."
+            exit 1
+          fi
+          key="${RUNNER_TEMP}/tap_deploy_key"
+          printf '%s\n' "${TAP_DEPLOY_KEY}" > "${key}"
+          chmod 600 "${key}"
+          echo "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" > "${RUNNER_TEMP}/known_hosts"
+          export GIT_SSH_COMMAND="ssh -i ${key} -o IdentitiesOnly=yes -o UserKnownHostsFile=${RUNNER_TEMP}/known_hosts"
+          git clone --depth 1 git@github.com:OneMoreLint/homebrew-tap.git tap
+          mkdir -p tap/Formula
+          cp kotachi.rb tap/Formula/kotachi.rb
+          cd tap
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add Formula/kotachi.rb
+          if git diff --cached --quiet; then
+            echo "The tap already has kotachi ${VERSION}."
+          else
+            git commit -m "kotachi ${VERSION}"
+            git push origin HEAD
+          fi

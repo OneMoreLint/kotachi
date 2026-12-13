@@ -1,0 +1,8 @@
+A function passed as a value may be called with anything its function type allows.
+
+--- src/main/kotlin/demo/Main.kt
+    println(greet(args.first()))
++++
+    println(greet(args.first()))
+    val greeter: (String?) -> String = ::greet
+    println(greeter(null))

@@ -1,0 +1,7 @@
+A test that passes null is a caller too: the nullable contract is exercised.
+
+--- src/test/kotlin/demo/GreetingTest.kt
+        assertEquals("hello, you", greet("you"))
++++
+        assertEquals("hello, you", greet("you"))
+        assertEquals("hello, stranger", greet(null))

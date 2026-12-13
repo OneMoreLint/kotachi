@@ -1,0 +1,6 @@
+Under runTest, delay is virtual.
+
+--- src/test/kotlin/demo/CacheTest.kt
+    fun blockingDelay() = runBlocking {
++++
+    fun blockingDelay() = runTest {

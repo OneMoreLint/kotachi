@@ -1,0 +1,6 @@
+A configuration class production never reaches is unwired-code's finding, not this rule's.
+
+--- src/main/kotlin/demo/Main.kt
+    val config = loadConfig()
+    println(config.address)
++++

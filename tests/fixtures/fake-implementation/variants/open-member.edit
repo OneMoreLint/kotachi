@@ -1,0 +1,10 @@
+An open member's body is a default for subclasses.
+
+--- src/main/kotlin/demo/Services.kt
+class PaymentService {
++++
+open class PaymentService {
+--- src/main/kotlin/demo/Services.kt
+    fun refund(id: String) {
++++
+    open fun refund(id: String) {

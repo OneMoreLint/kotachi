@@ -1,0 +1,10 @@
+A class comment describes the class's data too: "fake" there is about what it handles, not its code.
+
+--- src/main/kotlin/demo/Services.kt
+class HttpWeatherApi : WeatherApi {
+    // Reported: in a real implementation this would call the weather service.
+    override fun temperature(city: String): Double? = null
++++
+/** Talks to the weather service; in tests its responses carry a fake signature. */
+class HttpWeatherApi : WeatherApi {
+    override fun temperature(city: String): Double? = null

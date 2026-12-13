@@ -1,0 +1,35 @@
+# Changelog
+
+All notable changes to `kotachi` are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
+[Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+### Added
+
+- `kotachi check`: a deterministic whole-program linter for Kotlin/JVM Gradle builds, on the K2 Kotlin
+  Analysis API. It reads the build's own model (source sets, classpaths, compiler arguments, compiler
+  plugins) and analyzes every module and test source set together.
+- `slop` profile (the default): `unwired-code`, `overwide-contract`, `blocking-in-async`.
+- `architecture` profile (opt-in): `package-cycle`, `long-file`, `wide-directory`.
+- `experimental` profile (opt-in), for rules that have not reached the default profile's bar yet
+  (precision of 0.80 or more over at least 30 labeled findings on the corpus):
+  `time-in-test`, `single-impl-abstraction` (interfaces and abstract classes with one implementation and
+  no test double), `inert-config-field` (configuration fields and Clikt options production never reads),
+  `fake-implementation` (constant bodies under a placeholder comment that production reaches) and
+  `write-only-state` (properties assigned and never read).
+- Text, JSON and SARIF 2.1.0 output; `--profile`, `--only`, `--ignore`, `--exclude`, `--color`,
+  `--baseline`, `--write-baseline`; `kotachi.toml` configuration, where `--profile` or `--only` on the
+  command line replaces the file's rule selection.
+- Inline (`// kotachi-ignore[rule]: reason`) and file-wide suppressions; `@Suppress("unused")` is
+  honored at every level, and a blanket suppression without a reason is reported with what it hides.
+- `@Suppress("kotachi:<rule>")` on a declaration, an expression or a file, with a comment saying why. Without
+  the comment it is ignored with a note, and one that silences nothing is reported as unused.
+- Distribution: a platform-independent archive for JDK 17+, `install.sh`, and a Homebrew formula.
+- Android modules (AGP 8 and AGP 9 built-in Kotlin): one debug variant per module with its unit and
+  instrumented tests; manifest-declared classes are entry points, and names used only by other flavors
+  are kept. Java-only modules of the build are read (with their annotation processors' output) so
+  Kotlin code that uses them resolves, and the build's Java toolchain is the JDK analyzed against.
+
+[unreleased]: https://github.com/OneMoreLint/kotachi/commits/main

@@ -1,0 +1,11 @@
+A `repeat` that returns once the condition holds polls it; its sleep only paces the loop.
+
+--- src/test/kotlin/demo/CacheTest.kt
+        Thread.sleep(50)
+        assertNull(cache.get("a"))
++++
+        repeat(50) {
+            if (cache.get("a") == null) return
+            Thread.sleep(1)
+        }
+        assertNull(cache.get("a"))

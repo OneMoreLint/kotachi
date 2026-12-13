@@ -1,0 +1,10 @@
+Sleeping in the test body instead of in the fake is waiting.
+
+--- src/test/kotlin/demo/CacheTest.kt
+        val loader = Loader {
+            Thread.sleep(1)
+            "x"
+        }
++++
+        val loader = Loader { "x" }
+        Thread.sleep(1)

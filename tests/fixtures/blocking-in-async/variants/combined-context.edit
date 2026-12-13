@@ -1,0 +1,12 @@
+A context that adds `Dispatchers.IO` to something else (`NonCancellable + Dispatchers.IO`) still moves the call off the coroutine's thread.
+
+--- src/main/kotlin/demo/Service.kt
+    suspend fun poll(): Int {
+        Thread.sleep(100)
+        return 1
+    }
++++
+    suspend fun poll(): Int {
+        withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { Thread.sleep(100) }
+        return 1
+    }

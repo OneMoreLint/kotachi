@@ -1,0 +1,9 @@
+An option read in run() changes what the command does.
+
+--- src/main/kotlin/demo/Main.kt
+        println("$banner serving on $port")
++++
+        println("$banner serving on $port")
+        if (verbose) {
+            println("verbose")
+        }

@@ -1,0 +1,16 @@
+An object declaration is a named implementation like a class.
+
+--- src/main/kotlin/demo/Services.kt
+        val default: Notifier = object : Notifier {
+            override fun notify(message: String): String = "notified: $message"
+        }
++++
+        val default: Notifier = ConsoleNotifier
+--- src/main/kotlin/demo/Services.kt
+// Not reported: an object expression is a function with names.
++++
+object ConsoleNotifier : Notifier {
+    override fun notify(message: String): String = "notified: $message"
+}
+
+// Not reported: an object expression is a function with names.

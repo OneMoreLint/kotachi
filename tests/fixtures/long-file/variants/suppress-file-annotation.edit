@@ -1,0 +1,9 @@
+`@file:Suppress("kotachi:long-file")` under a comment that says why covers the whole file.
+
+--- src/main/kotlin/demo/Constants.kt
+package demo
++++
+// Generated table of constants; splitting it would only scatter it.
+@file:Suppress("kotachi:long-file")
+
+package demo

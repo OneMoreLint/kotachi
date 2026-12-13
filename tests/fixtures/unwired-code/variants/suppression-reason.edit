@@ -1,0 +1,7 @@
+A file-level `@Suppress("unused")` that says why is accepted.
+
+--- core/src/main/kotlin/demo/core/Legacy.kt
+@file:Suppress("unused")
++++
+// Called by the legacy plugin host through reflection.
+@file:Suppress("unused")

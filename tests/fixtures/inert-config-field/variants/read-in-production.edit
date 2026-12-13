@@ -1,0 +1,7 @@
+A production read is the setting taking effect.
+
+--- src/main/kotlin/demo/Main.kt
+    println(config.address)
++++
+    println(config.address)
+    println(config.timeoutSeconds)

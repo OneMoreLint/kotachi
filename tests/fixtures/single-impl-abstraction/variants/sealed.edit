@@ -1,0 +1,6 @@
+A sealed hierarchy is closed on purpose; one subclass today is a design choice.
+
+--- src/main/kotlin/demo/Services.kt
+abstract class BaseHandler {
++++
+sealed class BaseHandler {

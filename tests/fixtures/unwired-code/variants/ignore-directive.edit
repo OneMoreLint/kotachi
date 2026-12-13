@@ -1,0 +1,7 @@
+An inline `kotachi-ignore` with a reason silences the finding on the next declaration.
+
+--- core/src/main/kotlin/demo/core/Handlers.kt
+fun over(value: String): String = value + "!"
++++
+// kotachi-ignore[unwired-code]: kept for the scripting API
+fun over(value: String): String = value + "!"

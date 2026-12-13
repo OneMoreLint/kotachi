@@ -1,0 +1,7 @@
+Calling one member of a dead cluster from production code wires the whole cluster in.
+
+--- app/src/main/kotlin/demo/app/Main.kt
+    println(over(41))
++++
+    println(over(41))
+    println(demo.core.isEven(4))

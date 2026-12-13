@@ -1,0 +1,1 @@
+- warning[time-in-test]: test code `CacheTest.blockingDelay` sleeps for real (`delay`) and then asserts

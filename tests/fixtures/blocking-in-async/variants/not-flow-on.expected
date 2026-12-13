@@ -1,0 +1,1 @@
++ error[blocking-in-async]: coroutine body passed to `flow` in `Service.lines` reaches blocking function `kotlin.io.readText`

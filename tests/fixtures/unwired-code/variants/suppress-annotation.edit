@@ -1,0 +1,9 @@
+`@Suppress("kotachi:unwired-code")` under a comment that says why silences the declaration.
+
+--- core/src/main/kotlin/demo/core/Retired.kt
+
+@Suppress("kotachi:unwired-code")
++++
+
+// Kept for the scripting API.
+@Suppress("kotachi:unwired-code")

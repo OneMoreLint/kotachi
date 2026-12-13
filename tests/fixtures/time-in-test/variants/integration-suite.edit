@@ -1,0 +1,29 @@
+Tests under an integration-test path may wait for real time on purpose.
+
+--- src/test/kotlin/demo/CacheTest.kt
+    // Reported: waits for real, then asserts.
+    @Test
+    fun expires() {
+        val cache = Cache()
+        cache.put("a")
+        Thread.sleep(50)
+        assertNull(cache.get("a"))
+    }
++++
+--- src/test/kotlin/demo/integration/ExpiryIntegrationTest.kt
++++
+package demo.integration
+
+import demo.Cache
+import kotlin.test.Test
+import kotlin.test.assertNull
+
+class ExpiryIntegrationTest {
+    @Test
+    fun expires() {
+        val cache = Cache()
+        cache.put("a")
+        Thread.sleep(50)
+        assertNull(cache.get("a"))
+    }
+}

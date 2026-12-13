@@ -1,0 +1,16 @@
+A dispatcher passed in through a constructor parameter is the caller's choice of thread pool.
+
+--- src/main/kotlin/demo/Service.kt
+class Service(private val scope: CoroutineScope, private val root: File) {
++++
+class Service(
+    private val scope: CoroutineScope,
+    private val root: File,
+    private val ioDispatcher: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.IO,
+) {
+--- src/main/kotlin/demo/Service.kt
+    fun start() {
+        scope.launch {
++++
+    fun start() {
+        scope.launch(ioDispatcher) {

@@ -1,0 +1,11 @@
+A `for` loop that breaks once the condition holds polls it; its sleep only paces the loop.
+
+--- src/test/kotlin/demo/CacheTest.kt
+        Thread.sleep(50)
+        assertNull(cache.get("a"))
++++
+        for (attempt in 1..50) {
+            if (cache.get("a") == null) break
+            Thread.sleep(1)
+        }
+        assertNull(cache.get("a"))

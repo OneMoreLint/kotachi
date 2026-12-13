@@ -1,0 +1,11 @@
+A configuration handed to an `external` function is read by native code, through JNI.
+
+--- src/main/kotlin/demo/Main.kt
+fun main(args: Array<String>) {
+    val config = loadConfig()
++++
+external fun start(config: ServerConfig): Long
+
+fun main(args: Array<String>) {
+    val config = loadConfig()
+    start(config)

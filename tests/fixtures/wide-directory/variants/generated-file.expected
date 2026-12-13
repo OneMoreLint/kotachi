@@ -1,0 +1,1 @@
+- warning[wide-directory]: `src/main/kotlin/demo` holds 31 Kotlin files directly (limit 30)

@@ -1,0 +1,1 @@
+- warning[single-impl-abstraction]: interface `UserRepository` has one implementation, `UserRepositoryImpl`, and no test double

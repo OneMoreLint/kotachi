@@ -1,0 +1,1 @@
+- error[unwired-code]: function `isEven` and 1 more declaration are never used: only dead code refers to them

@@ -1,0 +1,12 @@
+A delegate sees every assignment (observable, a state holder) and may act on it.
+
+--- src/main/kotlin/demo/Tracker.kt
+package demo
++++
+package demo
+
+import kotlin.properties.Delegates
+--- src/main/kotlin/demo/Tracker.kt
+    var lastEvent: String? = null
++++
+    var lastEvent: String? by Delegates.observable(null) { _, _, new -> println(new) }

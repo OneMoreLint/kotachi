@@ -1,0 +1,7 @@
+A class annotated by a framework (here a DI scope) is instantiated by the framework.
+
+--- core/src/main/kotlin/demo/core/Handlers.kt
+class ShortHandler : Handler<Short> {
++++
+@jakarta.inject.Singleton
+class ShortHandler : Handler<Short> {

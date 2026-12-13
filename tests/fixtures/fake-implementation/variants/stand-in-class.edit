@@ -1,0 +1,10 @@
+Classes named as test doubles or null objects (Fake*, Mock*, Stub*, Noop*, InMemory*) return constants by design.
+
+--- src/main/kotlin/demo/Services.kt
+class HttpWeatherApi : WeatherApi {
++++
+class FakeWeatherApi : WeatherApi {
+--- src/main/kotlin/demo/Main.kt
+HttpWeatherApi()
++++
+FakeWeatherApi()

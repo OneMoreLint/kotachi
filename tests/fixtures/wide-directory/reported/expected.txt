@@ -1,0 +1,10 @@
+warning[wide-directory]: `src/main/kotlin/demo` holds 31 Kotlin files directly (limit 30)
+ --> src/main/kotlin/demo/Handler1.kt:1:1
+  |
+1 | package demo
+  | ^
+   = evidence: files: Handler1.kt, Handler10.kt, Handler11.kt, Handler12.kt, Handler13.kt and 26 more
+   = fix: group the files into subpackages by the feature or layer they belong to
+   = legit if: the files are interchangeable instances of one kind (one class per SQL dialect); then add `// kotachi-ignore-file[wide-directory]: <why>` to a file in `src/main/kotlin/demo`
+
+1 finding in 1 file

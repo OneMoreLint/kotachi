@@ -1,0 +1,7 @@
+A declaration annotated `@VisibleForTesting` is a deliberate test seam.
+
+--- core/src/main/kotlin/demo/core/Cycle.kt
+fun formatForTest(text: String): String = "[test] $text"
++++
+@org.jetbrains.annotations.VisibleForTesting
+fun formatForTest(text: String): String = "[test] $text"

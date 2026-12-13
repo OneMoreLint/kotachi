@@ -1,0 +1,10 @@
+An inline `kotachi-ignore` above a multi-line annotation covers the declaration below it.
+
+--- core/src/main/kotlin/demo/core/Handlers.kt
+fun over(value: String): String = value + "!"
++++
+// kotachi-ignore[unwired-code]: kept for the scripting API
+@Deprecated(
+    message = "legacy overload",
+)
+fun over(value: String): String = value + "!"

@@ -1,0 +1,1 @@
++ warning[time-in-test]: test code `CacheTest.slowFetch` sleeps for real (`Thread.sleep`) and then asserts

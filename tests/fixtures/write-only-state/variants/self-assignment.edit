@@ -1,0 +1,6 @@
+`hits = hits + 1` reads `hits` in a separate expression, which syntactic write detection counts as a read (a known limitation compared with `hits += 1`).
+
+--- src/main/kotlin/demo/Tracker.kt
+        hits += 1
++++
+        hits = hits + 1

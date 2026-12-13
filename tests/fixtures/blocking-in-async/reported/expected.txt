@@ -1,0 +1,46 @@
+error[blocking-in-async]: suspend function `Service.all` calls blocking function `kotlin.io.readText`
+  --> src/main/kotlin/demo/Service.kt:52:17
+   |
+52 |     suspend fun all(names: List<String>): List<String> =
+   |                 ^^^
+   = evidence: `kotlin.io.readText` called at src/main/kotlin/demo/Service.kt:54:36
+   = evidence: no `withContext(Dispatchers.IO)`, `runInterruptible` or `flowOn` around these calls
+   = fix: wrap file and URL reads in `withContext(Dispatchers.IO)`
+   = legit if: this code only ever runs on a dispatcher meant for blocking work; then say so with `// kotachi-ignore[blocking-in-async]: <which dispatcher>`
+
+error[blocking-in-async]: suspend function `Service.loadConfig` reaches blocking function `kotlin.io.readText`
+  --> src/main/kotlin/demo/Service.kt:21:17
+   |
+21 |     suspend fun loadConfig(): String = parseConfig()
+   |                 ^^^^^^^^^^
+   = evidence: call chain: `Service.parseConfig` (src/main/kotlin/demo/Service.kt:21:40) -> `Service.readRaw` (src/main/kotlin/demo/Service.kt:23:41) -> `kotlin.io.readText` at src/main/kotlin/demo/Service.kt:25:62
+   = evidence: no `withContext(Dispatchers.IO)`, `runInterruptible` or `flowOn` around these calls
+   = fix: wrap the call to the blocking helper in `withContext(Dispatchers.IO)`, or make the helper suspend and offload inside it (wrap file and URL reads in `withContext(Dispatchers.IO)`)
+   = legit if: this code only ever runs on a dispatcher meant for blocking work; then say so with `// kotachi-ignore[blocking-in-async]: <which dispatcher>`
+
+error[blocking-in-async]: suspend function `Service.poll` calls blocking function `java.lang.Thread.sleep`
+  --> src/main/kotlin/demo/Service.kt:15:17
+   |
+15 |     suspend fun poll(): Int {
+   |                 ^^^^
+   = evidence: `java.lang.Thread.sleep` called at src/main/kotlin/demo/Service.kt:16:16
+   = evidence: no `withContext(Dispatchers.IO)`, `runInterruptible` or `flowOn` around these calls
+   = fix: use `delay(...)`, which suspends instead of blocking the thread
+   = legit if: this code only ever runs on a dispatcher meant for blocking work; then say so with `// kotachi-ignore[blocking-in-async]: <which dispatcher>`
+
+error[blocking-in-async]: coroutine body passed to `launch` in `Service.start` calls blocking function `kotlin.io.writeText`
+  --> src/main/kotlin/demo/Service.kt:40:35
+   |
+40 |             File(root, "out.txt").writeText("started")
+   |                                   ^^^^^^^^^
+   = evidence: `kotlin.io.writeText` called at src/main/kotlin/demo/Service.kt:40:35
+   = evidence: no `withContext(Dispatchers.IO)`, `runInterruptible` or `flowOn` around these calls
+   = fix: wrap file writes in `withContext(Dispatchers.IO)`
+   = legit if: this code only ever runs on a dispatcher meant for blocking work; then say so with `// kotachi-ignore[blocking-in-async]: <which dispatcher>`
+
+note: unused @Suppress("kotachi:blocking-in-async"): nothing here is reported any more; remove it
+  --> src/main/kotlin/demo/Service.kt:33:9
+note: @Suppress("kotachi:blocking-in-async") has no reason and is ignored; put a comment saying why on the line above it
+  --> src/main/kotlin/demo/Service.kt:53:9
+
+4 findings in 1 file

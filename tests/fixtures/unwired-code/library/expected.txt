@@ -1,0 +1,20 @@
+error[unwired-code]: class `Hidden` is never used: nothing reachable from an entry point refers to it (with 1 member)
+  --> src/main/kotlin/demo/lib/Api.kt:15:16
+   |
+15 | internal class Hidden {
+   |                ^^^^^^
+   = evidence: entry points considered: public API of a published module: 2 declarations, first `parse` at src/main/kotlin/demo/lib/Api.kt:4:5
+   = evidence: members of `Hidden` that go with it: `visibleButUnreachable`
+   = fix: delete class `Hidden` and its members, or wire it in from production code
+   = legit if: code kotachi cannot see calls it (reflection, a framework, another build); then add `// kotachi-ignore[unwired-code]: <who calls it>` above it
+
+error[unwired-code]: function `unusedInternal` is never used: nothing reachable from an entry point refers to it
+  --> src/main/kotlin/demo/lib/Api.kt:13:14
+   |
+13 | internal fun unusedInternal(): Int = 42
+   |              ^^^^^^^^^^^^^^
+   = evidence: entry points considered: public API of a published module: 2 declarations, first `parse` at src/main/kotlin/demo/lib/Api.kt:4:5
+   = fix: delete function `unusedInternal`, or wire it in from production code
+   = legit if: code kotachi cannot see calls it (reflection, a framework, another build); then add `// kotachi-ignore[unwired-code]: <who calls it>` above it
+
+2 findings in 1 file

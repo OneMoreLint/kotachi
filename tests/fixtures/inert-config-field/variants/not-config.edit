@@ -1,0 +1,10 @@
+Only classes named and used as configuration count: a plain data class is a value, not settings.
+
+--- src/main/kotlin/demo/Config.kt
+data class ServerConfig(
++++
+data class ServerAddress(
+--- src/main/kotlin/demo/Config.kt
+fun loadConfig(): ServerConfig = ServerConfig(
++++
+fun loadConfig(): ServerAddress = ServerAddress(

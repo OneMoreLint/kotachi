@@ -1,0 +1,6 @@
+An increment whose result is used reads the property as well.
+
+--- src/main/kotlin/demo/Tracker.kt
+        hits += 1
++++
+        println("hit ${hits++}")

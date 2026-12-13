@@ -1,0 +1,1 @@
+- error[fake-implementation]: `PaymentService.history` returns `listOf(Payment("p-1", 100), Payment("p-2", 250))` under a placeholder comment

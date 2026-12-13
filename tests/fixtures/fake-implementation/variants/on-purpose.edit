@@ -1,0 +1,6 @@
+A comment that says the empty body is intended marks a no-op, not a placeholder.
+
+--- src/main/kotlin/demo/Services.kt
+        // TODO: implement refunds
++++
+        // Intentionally empty: refunds go through the gateway's dashboard.

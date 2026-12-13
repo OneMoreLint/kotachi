@@ -1,0 +1,23 @@
+warning[single-impl-abstraction]: abstract class `BaseHandler` has one implementation, `GreetingHandler`, and no test double
+  --> src/main/kotlin/demo/Services.kt:35:16
+   |
+35 | abstract class BaseHandler {
+   |                ^^^^^^^^^^^
+   = evidence: the only implementation: `GreetingHandler` at src/main/kotlin/demo/Services.kt:39:7, in the same Gradle project
+   = evidence: no other class, object or object expression implements `BaseHandler`, in production or tests, and no test mocks it
+   = evidence: `BaseHandler` is referenced 1 time besides its implementation, and it is not public API of a published module
+   = fix: merge abstract class `BaseHandler` into its only subclass `GreetingHandler`
+   = legit if: something kotachi cannot see implements it (Java, generated code, another build), or it is a boundary you keep on purpose; then say so with `// kotachi-ignore[single-impl-abstraction]: <why>`
+
+warning[single-impl-abstraction]: interface `UserRepository` has one implementation, `UserRepositoryImpl`, and no test double
+ --> src/main/kotlin/demo/Services.kt:4:11
+  |
+4 | interface UserRepository {
+  |           ^^^^^^^^^^^^^^
+   = evidence: the only implementation: `UserRepositoryImpl` at src/main/kotlin/demo/Services.kt:8:7, in the same Gradle project
+   = evidence: no other class, object or object expression implements `UserRepository`, in production or tests, and no test mocks it
+   = evidence: `UserRepository` is referenced 1 time besides its implementation, and it is not public API of a published module
+   = fix: delete interface `UserRepository` and use `UserRepositoryImpl` directly (rename it to `UserRepository` if that name reads better); extract the interface again when a second implementation appears
+   = legit if: something kotachi cannot see implements it (Java, generated code, another build), or it is a boundary you keep on purpose; then say so with `// kotachi-ignore[single-impl-abstraction]: <why>`
+
+2 findings in 1 file

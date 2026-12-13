@@ -1,0 +1,1 @@
++ warning[single-impl-abstraction]: interface `Notifier` has one implementation, `ConsoleNotifier`, and no test double

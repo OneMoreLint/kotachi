@@ -1,0 +1,18 @@
+A test that mocks the interface (mockk, Mockito) uses it as a seam.
+
+--- src/test/kotlin/demo/UserTest.kt
+
++++
+package demo
+
+import kotlin.test.Test
+
+inline fun <reified T : Any> mockk(): T = TODO("stands in for io.mockk.mockk")
+
+class UserTest {
+    @Test
+    fun mocks() {
+        val users = runCatching { mockk<UserRepository>() }
+        println(users.isFailure)
+    }
+}

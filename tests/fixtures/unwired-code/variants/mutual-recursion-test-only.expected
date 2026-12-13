@@ -1,0 +1,2 @@
+- error[unwired-code]: function `isEven` and 1 more declaration are never used: only dead code refers to them
++ error[unwired-code]: function `isEven` is only referenced from tests (1 reference)

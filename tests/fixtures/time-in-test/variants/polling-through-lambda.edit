@@ -1,0 +1,10 @@
+A loop that polls the condition still polls when its sleep sits in a lambda, here on another dispatcher.
+
+--- src/test/kotlin/demo/CacheTest.kt
+        Thread.sleep(50)
+        assertNull(cache.get("a"))
++++
+        while (cache.get("a") != null) {
+            kotlinx.coroutines.runBlocking { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Thread.sleep(1) } }
+        }
+        assertNull(cache.get("a"))

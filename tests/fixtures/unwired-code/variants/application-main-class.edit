@@ -1,0 +1,17 @@
+A class named by Gradle's `application { mainClass }` is an entry point on its own.
+
+--- app/src/main/kotlin/demo/app/Main.kt
+fun main() {
+    val handler: Handler<Byte> = ByteHandler()
++++
+class MainKt {
+    init {
+        println(demo.core.ShortHandler().handle(1))
+        val handler: Handler<Byte> = ByteHandler()
+--- app/src/main/kotlin/demo/app/Main.kt
+    println(Json.encodeToString(Event.serializer(), Event(1, "start")))
+}
++++
+        println(Json.encodeToString(Event.serializer(), Event(1, "start")))
+    }
+}

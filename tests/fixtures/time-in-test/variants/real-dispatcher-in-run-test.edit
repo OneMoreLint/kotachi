@@ -1,0 +1,6 @@
+A delay moved to Dispatchers.Default leaves runTest's virtual clock.
+
+--- src/test/kotlin/demo/CacheTest.kt
+        delay(60_000)
++++
+        withContext(Dispatchers.Default) { delay(60_000) }

@@ -1,0 +1,5 @@
+Without the read, the class and its constructor property are dead, and the interface property with them.
+
+--- app/src/main/kotlin/demo/app/Main.kt
+    println(demo.core.Labelled("x").label)
++++

@@ -1,0 +1,1 @@
+- error[write-only-state]: `Tracker.lastEvent` is assigned but never read

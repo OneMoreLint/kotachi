@@ -1,0 +1,6 @@
+A body that computes its result is no placeholder, whatever the comment says.
+
+--- src/main/kotlin/demo/Services.kt
+        return true
++++
+        return amount > 0

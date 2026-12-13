@@ -1,0 +1,1 @@
+- error[unwired-code]: function `retiredAnnotated` is never used: nothing reachable from an entry point refers to it

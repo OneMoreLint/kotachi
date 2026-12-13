@@ -1,0 +1,31 @@
+error[write-only-state]: `Counter.hits` is assigned but never read
+  --> src/main/kotlin/demo/Tracker.kt:26:17
+   |
+26 |     private var hits = 0
+   |                 ^^^^
+   = evidence: 1 production assignment: src/main/kotlin/demo/Tracker.kt:29:9
+   = evidence: no read, call or `::` reference to `Counter.hits` anywhere in the program, tests included
+   = fix: delete `hits` and its 1 assignment; if the value should matter, read it where it does
+   = legit if: something kotachi cannot see reads it (reflection, a serializer, Java, a debugger); then say so with `// kotachi-ignore[write-only-state]: <who reads it>`
+
+error[write-only-state]: `Point.x` is assigned but never read
+  --> src/main/kotlin/demo/Tracker.kt:34:17
+   |
+34 | class Point(var x: Int, var y: Int)
+   |                 ^
+   = evidence: 1 production assignment: src/main/kotlin/demo/Main.kt:15:11
+   = evidence: no read, call or `::` reference to `Point.x` anywhere in the program, tests included
+   = fix: delete `x` and its 1 assignment; if the value should matter, read it where it does
+   = legit if: something kotachi cannot see reads it (reflection, a serializer, Java, a debugger); then say so with `// kotachi-ignore[write-only-state]: <who reads it>`
+
+error[write-only-state]: `Tracker.lastEvent` is assigned but never read
+ --> src/main/kotlin/demo/Tracker.kt:5:9
+  |
+5 |     var lastEvent: String? = null
+  |         ^^^^^^^^^
+   = evidence: 1 production assignment: src/main/kotlin/demo/Tracker.kt:11:9
+   = evidence: no read, call or `::` reference to `Tracker.lastEvent` anywhere in the program, tests included
+   = fix: delete `lastEvent` and its 1 assignment; if the value should matter, read it where it does
+   = legit if: something kotachi cannot see reads it (reflection, a serializer, Java, a debugger); then say so with `// kotachi-ignore[write-only-state]: <who reads it>`
+
+3 findings in 1 file

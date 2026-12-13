@@ -1,0 +1,37 @@
+[versions]
+# The analyzer's own Kotlin: the compiler plugin, the stdlib it runs on, and the
+# Analysis API it analyzes user code with. Bump all of them together (see AGENTS.md).
+kotlin = "2.5.0"
+serialization = "1.9.0"
+junit = "5.14.5"
+clikt = "5.2.1"
+# detekt 2 analyzes with the Analysis API; its Kotlin must match ours (2.0.0-alpha.8 is built on 2.5.0).
+detekt = "2.0.0-alpha.8"
+
+[libraries]
+aa-surface = { module = "org.jetbrains.kotlin:kotlin-analysis-api-surface", version.ref = "kotlin" }
+aa-standalone-surface = { module = "org.jetbrains.kotlin:kotlin-analysis-api-standalone-surface", version.ref = "kotlin" }
+aa-intellij-surface = { module = "org.jetbrains.kotlin:kotlin-analysis-api-intellij-api-surface-components", version.ref = "kotlin" }
+aa-implementation = { module = "org.jetbrains.kotlin:kotlin-analysis-api-implementation", version.ref = "kotlin" }
+aa-standalone-implementation = { module = "org.jetbrains.kotlin:kotlin-analysis-api-standalone-implementation", version.ref = "kotlin" }
+aa-fir-diagnostics = { module = "org.jetbrains.kotlin:kotlin-analysis-api-fir-diagnostics", version.ref = "kotlin" }
+aa-intellij-implementation = { module = "org.jetbrains.kotlin:kotlin-analysis-api-intellij-implementation-components", version.ref = "kotlin" }
+serialization-plugin = { module = "org.jetbrains.kotlin:kotlin-serialization-compiler-plugin", version.ref = "kotlin" }
+allopen-plugin = { module = "org.jetbrains.kotlin:kotlin-allopen-compiler-plugin", version.ref = "kotlin" }
+noarg-plugin = { module = "org.jetbrains.kotlin:kotlin-noarg-compiler-plugin", version.ref = "kotlin" }
+sam-with-receiver-plugin = { module = "org.jetbrains.kotlin:kotlin-sam-with-receiver-compiler-plugin", version.ref = "kotlin" }
+assignment-plugin = { module = "org.jetbrains.kotlin:kotlin-assignment-compiler-plugin", version.ref = "kotlin" }
+lombok-plugin = { module = "org.jetbrains.kotlin:kotlin-lombok-compiler-plugin", version.ref = "kotlin" }
+parcelize-plugin = { module = "org.jetbrains.kotlin:kotlin-parcelize-compiler", version.ref = "kotlin" }
+serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
+clikt = { module = "com.github.ajalt.clikt:clikt-core", version.ref = "clikt" }
+junit-bom = { module = "org.junit:junit-bom", version.ref = "junit" }
+junit-jupiter = { module = "org.junit.jupiter:junit-jupiter" }
+junit-launcher = { module = "org.junit.platform:junit-platform-launcher" }
+detekt-api = { module = "dev.detekt:detekt-api", version.ref = "detekt" }
+detekt-test = { module = "dev.detekt:detekt-test", version.ref = "detekt" }
+
+[plugins]
+kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
+kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
+detekt = { id = "dev.detekt", version.ref = "detekt" }

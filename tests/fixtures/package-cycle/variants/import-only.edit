@@ -1,0 +1,6 @@
+An import without a use is not a dependency.
+
+--- src/main/kotlin/demo/orders/Order.kt
+    fun withTax(): Double = amount * (1 + taxRate)
++++
+    fun withTax(): Double = amount * 1.2

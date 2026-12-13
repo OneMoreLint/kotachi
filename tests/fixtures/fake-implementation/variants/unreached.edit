@@ -1,0 +1,5 @@
+A placeholder nothing in production calls is unwired-code's finding, not this rule's.
+
+--- src/main/kotlin/demo/Main.kt
+    payments.refund("p-1")
++++

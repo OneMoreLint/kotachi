@@ -1,0 +1,14 @@
+A suspend lambda kept in a property is no coroutine body: it runs where its caller runs it, here on IO.
+
+--- src/main/kotlin/demo/Service.kt
+    fun start() {
+        scope.launch {
+            File(root, "out.txt").writeText("started")
+        }
+    }
++++
+    private val save: suspend () -> Unit = { File(root, "out.txt").writeText("started") }
+
+    fun start() {
+        scope.launch(Dispatchers.IO) { save() }
+    }

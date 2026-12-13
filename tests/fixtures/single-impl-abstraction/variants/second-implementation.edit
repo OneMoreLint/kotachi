@@ -1,0 +1,10 @@
+A second implementation, even an object expression, is what the interface is for.
+
+--- src/main/kotlin/demo/Main.kt
+    println(users.find(1))
++++
+    println(users.find(1))
+    val cached = object : UserRepository {
+        override fun find(id: Int): String = "cached$id"
+    }
+    println(cached.find(2))

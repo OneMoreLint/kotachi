@@ -1,0 +1,8 @@
+An implementation reached only through its interface is live once something constructs it.
+
+--- app/src/main/kotlin/demo/app/Main.kt
+    println(over(41))
++++
+    println(over(41))
+    val handlers: List<Handler<Short>> = listOf(demo.core.ShortHandler())
+    println(handlers.map { it.handle(2) })

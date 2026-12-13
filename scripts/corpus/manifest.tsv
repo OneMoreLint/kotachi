@@ -1,0 +1,23 @@
+name	url	commit	kind	exclude	java	note
+moshi	https://github.com/square/moshi	fda59acd68a0fc884c16f659fcaa899d67d3e7ec	reference-library			JSON library, Kotlin and Java, published
+hoplite	https://github.com/sksamuel/hoplite	1e111bb9aeb5b37f1fa514f9826d31fa6be659c3	reference-library			configuration library, many published modules
+kotlinpoet	https://github.com/square/kotlinpoet	e6133202a47d4c9f67f4602e92ea7f4a1fb5690e	reference-library	:kotlinpoet		code generation library, published
+exposed	https://github.com/JetBrains/Exposed	3aa064805fa9c3788009dde50986894b32e093bc	reference-library			SQL library, published, many modules
+ktlint	https://github.com/pinterest/ktlint	0d17436419985bdcd81368465d04833734092b95	reference-library		26	linter: published libraries plus a CLI
+petclinic	https://github.com/spring-petclinic/spring-petclinic-kotlin	326d803d115fe63a06230f2daac73bbb8dd50b97	reference-app			Spring Boot application
+kotlin-language-server	https://github.com/fwcd/kotlin-language-server	6d9e61b79d4631e75516def7ab7ff0d8b9310467	reference-app			language server application
+ktfmt	https://github.com/facebook/ktfmt	a609ab3af46d5beef48cffabeb281301641f09a0	reference-app			formatter: CLI application and library
+splice	https://github.com/torad-labs/splice	a19dae8040c5c6c5f89dc3fb3638ac0212c9f4fa	agent			agent-written (CLAUDE.md, AGENTS.md, .claude), large multi-module; its gradlew only runs through bun (tools/gate)
+athena-mcp	https://github.com/DolphinsAreWeird/athena-mcp-kt	5081fc407420bcf27a722b12e60db063b2438d1f	agent			agent-written (AI-DISCLOSURE.md), MCP server
+castellan	https://github.com/3x3xX3N0N/castellan	f993b297fe5610c42ae9ac21d6ad391fb8faffbd	agent			likely agent-written, MCP server with 190 tools
+gentepede-mcp	https://github.com/shubhamjaggi/gentepede-mcp	2fbb5c8062fb1f4371210ed6be85017bf3ca1328	agent			likely agent-written, MCP server
+agent-guardrails	https://github.com/lspahija/kotlin-agent-guardrails	952bdb451909ddf10363cdd8e0ce4d81bec5d129	agent			agent-written (AGENTS.md), Gradle convention plugin
+kora	https://github.com/kora-projects/kora	fc8e08bb7fe2354fc3e9139f29b72f8e54b148a7	reference-library			application framework, Java and Kotlin modules, KSP processors, published
+nowinandroid	https://github.com/android/nowinandroid	2982e63cb691ad49cd009aab43dc206fee6699c2	reference-app			Android application: Compose, Hilt, many modules
+vespa-eventstore	https://github.com/NosFabrica/vespa-eventstore	19557f29f9f4e25edf39959ea0d327af15a4b12e	agent			agent-written (CLAUDE.md, most commits co-authored by Claude), event store
+sugang-server	https://github.com/inu-appcenter/ultimate-sugang-server	f0a84e497c9134031681fb9818e9bc2fc51c197f	agent			agent-written (CLAUDE.md, most commits co-authored by Claude), Spring Boot server
+clawdea	https://github.com/adobe/ClawDEA	95da23e6f06b1dcffc0bef99336593696777241f	agent			agent-written (CLAUDE.md, about half the commits co-authored by Claude)
+koin-detekt	https://github.com/androidbroadcast/Koin-Detekt	0d4715ed346fb092c6ec242198e2271681ff22e6	agent			agent-written (CLAUDE.md, most commits co-authored by Claude), detekt rule set
+ktson	https://github.com/rawo/ktson	54d6b70f9179687c392fc1bf4bd271ebf4744def	agent			agent-written (CLAUDE.md, almost every commit co-authored by Claude), JSON Schema validator
+dictus-android	https://github.com/getdictus/dictus-android	127d082c638db2afcccd8e17ae45261de788f0c3	agent			agent-written (CLAUDE.md, most commits co-authored by Claude), Android app, many modules
+network-tools	https://github.com/AieatAssam/android-network-tools	fbdc3c467cd8b68638e4b807bcb8e3eeb349fe73	agent	:okhttp-bounded		agent-written (CLAUDE.md, most commits co-authored by Claude), Android app; :okhttp-bounded is vendored OkHttp, left out

@@ -1,0 +1,6 @@
+A property that does not register itself through its class is dead when nothing reads it.
+
+--- core/src/main/kotlin/demo/core/Tables.kt
+    val byName = index("users_by_name")
++++
+    val byName = "users_by_name"

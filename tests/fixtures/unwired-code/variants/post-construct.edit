@@ -1,0 +1,13 @@
+`@PostConstruct` is in `jakarta.annotation`, a package of inert annotations, but the container calls it.
+
+--- core/src/main/kotlin/jakarta/annotation/PostConstruct.kt
+
++++
+package jakarta.annotation
+
+annotation class PostConstruct
+--- core/src/main/kotlin/demo/core/Handlers.kt
+fun over(value: String): String = value + "!"
++++
+@jakarta.annotation.PostConstruct
+fun over(value: String): String = value + "!"

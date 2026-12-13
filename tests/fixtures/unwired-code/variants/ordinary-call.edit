@@ -1,0 +1,7 @@
+An overload is identified by its parameter types: calling `over(String)` leaves `over(Int)` alone.
+
+--- app/src/main/kotlin/demo/app/Main.kt
+    println(over(41))
++++
+    println(over(41))
+    println(over("x"))

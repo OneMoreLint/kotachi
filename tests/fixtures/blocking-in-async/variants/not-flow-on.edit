@@ -1,0 +1,6 @@
+Without `flowOn(Dispatchers.IO)` the flow body runs on the collector's dispatcher.
+
+--- src/main/kotlin/demo/Service.kt
+    fun lines(): Flow<String> = flow { emit(readRaw()) }.flowOn(Dispatchers.IO)
++++
+    fun lines(): Flow<String> = flow { emit(readRaw()) }

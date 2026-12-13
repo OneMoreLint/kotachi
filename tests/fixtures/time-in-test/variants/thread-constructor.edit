@@ -1,0 +1,8 @@
+A sleep in a `Thread { }` the test starts runs beside the test, not in it.
+
+--- src/test/kotlin/demo/CacheTest.kt
+        Thread.sleep(50)
+        assertNull(cache.get("a"))
++++
+        Thread { Thread.sleep(50) }.start()
+        assertNull(cache.get("a"))

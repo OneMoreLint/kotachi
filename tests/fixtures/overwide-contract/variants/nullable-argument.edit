@@ -1,0 +1,6 @@
+A call that passes a nullable value keeps the parameter nullable.
+
+--- src/main/kotlin/demo/Main.kt
+    println(Formatter().pad("x", 4))
++++
+    println(Formatter().pad(maybe, 4))

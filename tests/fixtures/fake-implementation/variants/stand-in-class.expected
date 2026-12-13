@@ -1,0 +1,1 @@
+- error[fake-implementation]: `HttpWeatherApi.temperature` returns `null` under a placeholder comment

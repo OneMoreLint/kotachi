@@ -1,0 +1,1 @@
+- error[fake-implementation]: `PaymentService.charge` returns `true` under a placeholder comment

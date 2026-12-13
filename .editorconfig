@@ -1,0 +1,21 @@
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+[*.{kt,kts}]
+indent_size = 4
+indent_style = space
+max_line_length = 120
+ktlint_code_style = intellij_idea
+# `val rest = when {` keeps the expression on the line that names it.
+ktlint_standard_multiline-expression-wrapping = disabled
+
+[*.bat]
+end_of_line = crlf
+
+[*.{yml,yaml,json,md}]
+indent_size = 2

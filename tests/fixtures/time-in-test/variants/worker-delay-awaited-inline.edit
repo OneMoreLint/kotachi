@@ -1,0 +1,9 @@
+The same delay in the test's own body holds the test up.
+
+--- src/test/kotlin/demo/CacheTest.kt
+        val job = launch(Dispatchers.Default) { delay(5) }
+        job.join()
++++
+        withContext(Dispatchers.Default) { delay(5) }
+        val job = launch { }
+        job.join()

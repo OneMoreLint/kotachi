@@ -1,0 +1,11 @@
+An increment as a statement only assigns: with the other reads gone, `count++` alone keeps nothing alive.
+
+--- src/main/kotlin/demo/Tracker.kt
+        if (count > 100) {
+            println("busy")
+        }
++++
+--- src/test/kotlin/demo/TrackerTest.kt
+        assertEquals(1, tracker.count)
++++
+        tracker.record("b")

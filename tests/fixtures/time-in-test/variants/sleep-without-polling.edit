@@ -1,0 +1,6 @@
+A sleep that is not the body of a polling loop waits a fixed time.
+
+--- src/test/kotlin/demo/CacheTest.kt
+        while (!done.get()) Thread.sleep(1)
++++
+        Thread.sleep(1)

@@ -1,0 +1,7 @@
+A cluster reached only from tests is reported as test-only, not as dead.
+
+--- core/src/test/kotlin/demo/core/CoreTest.kt
+        assertEquals("[test] x", formatForTest("x"))
++++
+        assertEquals("[test] x", formatForTest("x"))
+        assertEquals(true, isEven(2))

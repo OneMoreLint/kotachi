@@ -1,0 +1,41 @@
+error[inert-config-field]: setting `MailProperties.signature` is loaded but never read
+  --> src/main/kotlin/demo/Config.kt:24:9
+   |
+24 |     var signature: String = ""
+   |         ^^^^^^^^^
+   = evidence: `MailProperties` is a Spring `@ConfigurationProperties` class, and production code reaches it
+   = evidence: nothing reads `signature`, in production or tests
+   = fix: delete `signature` (and its key in config files and docs), or read it where the setting should take effect
+   = legit if: something kotachi cannot see reads it (reflection, a template, Java, another build); then say so with `// kotachi-ignore[inert-config-field]: <who reads it>`
+
+error[inert-config-field]: option `Serve.verbose` is parsed but never read
+  --> src/main/kotlin/demo/Main.kt:14:17
+   |
+14 |     private val verbose by option().flag()
+   |                 ^^^^^^^
+   = evidence: `Serve` is a Clikt command, and production code reaches it
+   = evidence: nothing reads `verbose`, in production or tests
+   = fix: delete `verbose` (and its key in config files and docs), or read it where the option should take effect
+   = legit if: something kotachi cannot see reads it (reflection, a template, Java, another build); then say so with `// kotachi-ignore[inert-config-field]: <who reads it>`
+
+error[inert-config-field]: setting `ServerConfig.retries` is loaded but never read
+  --> src/main/kotlin/demo/Config.kt:11:9
+   |
+11 |     val retries: Int = 3,
+   |         ^^^^^^^
+   = evidence: `ServerConfig` is a configuration class (by its name), and production code reaches it
+   = evidence: only tests read `retries`: src/test/kotlin/demo/ConfigTest.kt:9:38
+   = fix: delete `retries` (and its key in config files and docs), or read it where the setting should take effect
+   = legit if: something kotachi cannot see reads it (reflection, a template, Java, another build); then say so with `// kotachi-ignore[inert-config-field]: <who reads it>`
+
+error[inert-config-field]: setting `ServerConfig.timeoutSeconds` is loaded but never read
+ --> src/main/kotlin/demo/Config.kt:9:9
+  |
+9 |     val timeoutSeconds: Int = 30,
+  |         ^^^^^^^^^^^^^^
+   = evidence: `ServerConfig` is a configuration class (by its name), and production code reaches it
+   = evidence: nothing reads `timeoutSeconds`, in production or tests
+   = fix: delete `timeoutSeconds` (and its key in config files and docs), or read it where the setting should take effect
+   = legit if: something kotachi cannot see reads it (reflection, a template, Java, another build); then say so with `// kotachi-ignore[inert-config-field]: <who reads it>`
+
+4 findings in 2 files
