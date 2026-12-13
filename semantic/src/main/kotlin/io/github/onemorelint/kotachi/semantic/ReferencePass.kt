@@ -4,32 +4,25 @@ import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiRecursiveElementWalkingVisitor
 import com.intellij.psi.util.PsiTreeUtil
 import org.jetbrains.kotlin.analysis.api.KaSession
-import org.jetbrains.kotlin.analysis.api.resolution.successfulFunctionCallOrNull
 import org.jetbrains.kotlin.analysis.api.symbols.KaCallableSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaClassSymbol
-import org.jetbrains.kotlin.analysis.api.symbols.KaFunctionSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaPropertyAccessorSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaValueParameterSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaVariableSymbol
 import org.jetbrains.kotlin.analysis.api.types.KaClassType
-import org.jetbrains.kotlin.analysis.api.types.KaFlexibleType
 import org.jetbrains.kotlin.analysis.api.types.KaTypeArgumentWithVariance
 import org.jetbrains.kotlin.analysis.api.types.KaTypeProjection
 import org.jetbrains.kotlin.idea.references.KtReference
 import org.jetbrains.kotlin.idea.references.KtSimpleNameReference
 import org.jetbrains.kotlin.kdoc.psi.api.KDoc
-import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtAnnotationEntry
-import org.jetbrains.kotlin.psi.KtBinaryExpression
 import org.jetbrains.kotlin.psi.KtBreakExpression
-import org.jetbrains.kotlin.psi.KtCallElement
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtCallableReferenceExpression
 import org.jetbrains.kotlin.psi.KtClassBody
 import org.jetbrains.kotlin.psi.KtClassInitializer
 import org.jetbrains.kotlin.psi.KtClassOrObject
-import org.jetbrains.kotlin.psi.KtConstantExpression
 import org.jetbrains.kotlin.psi.KtConstructorCalleeExpression
 import org.jetbrains.kotlin.psi.KtDeclaration
 import org.jetbrains.kotlin.psi.KtElement
@@ -44,7 +37,6 @@ import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtOperationReferenceExpression
 import org.jetbrains.kotlin.psi.KtPackageDirective
 import org.jetbrains.kotlin.psi.KtParameter
-import org.jetbrains.kotlin.psi.KtParenthesizedExpression
 import org.jetbrains.kotlin.psi.KtPrimaryConstructor
 import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtPropertyDelegate
@@ -67,6 +59,7 @@ private class FileScope(val unit: UnitModel, val generatedFile: Boolean)
 /** Second pass over every Kotlin file: resolves references and declaration relations. */
 internal class ReferencePass(private val walker: FileWalker, private val frameBuilder: FrameBuilder) {
     private val argumentFlow = ArgumentFlow(walker, frameBuilder)
+    private val callArguments = CallArguments(walker)
 
     fun KaSession.references(file: KtFile) {
         val unit = walker.unitById.getValue(walker.unitOfFile.getValue(file))
@@ -191,7 +184,7 @@ internal class ReferencePass(private val walker: FileWalker, private val frameBu
         val kind = forcedKind ?: kindOf(element, reference)
         val from = if (kind == RefKind.IMPORT) null else enclosingKey(element)
         val flags = referenceFlags(element, scope.unit, scope.generatedFile || viaGenerated, kind)
-        val args = if (kind == RefKind.CALL && !target.startsWith("ext|")) arguments(element, symbol) else emptyList()
+        val args = with(callArguments) { arguments(element, symbol, kind, target, from) }
         val frames = if (kind == RefKind.IMPORT) emptyList() else with(frameBuilder) { frames(element) }
         val (argOf, flowsInto) = with(argumentFlow) { flowOf(element, kind) }
         walker.refs += Ref(from, target, kind, walker.pos(element), flags, args, frames, argOf, flowsInto)
@@ -218,7 +211,7 @@ internal class ReferencePass(private val walker: FileWalker, private val frameBu
 
         val name = element as? KtSimpleNameExpression
         val unary = name?.let { assignmentTarget(it).parent as? KtUnaryExpression }
-        if (kind == RefKind.WRITE && unary?.isUsedAsExpression == true) {
+        if (kind == RefKind.WRITE && unary != null && resultUsed(unary)) {
             flags += "value-used"
         }
 
@@ -227,27 +220,6 @@ internal class ReferencePass(private val walker: FileWalker, private val frameBu
         }
 
         return flags.toList()
-    }
-
-    private fun KaSession.arguments(element: KtElement, symbol: KaSymbol): List<Arg> {
-        val call = element.parent as? KtCallElement ?: return emptyList()
-        val function = (symbol as? KaFunctionSymbol) ?: return emptyList()
-        val resolved = call.resolveToCall()?.successfulFunctionCallOrNull() ?: return emptyList()
-        val parameters = function.valueParameters
-        val args = ArrayList<Arg>()
-        for ((expression, signature) in resolved.valueArgumentMapping) {
-            val index = parameters.indexOfFirst { it.name == signature.symbol.name }
-            if (index < 0) {
-                continue
-            }
-
-            val type = expression.expressionType
-            val nullable = type == null || type is KaFlexibleType || type.isMarkedNullable || type.isNullable
-            val nullLiteral = (expression as? KtConstantExpression)?.text == "null"
-            args += Arg(index, nullable, nullLiteral, walker.pos(expression))
-        }
-
-        return args.sortedWith(compareBy({ it.param }, { it.pos }))
     }
 
     /** The non-local declaration that owns code at [element]: what keeps the code alive. */
@@ -352,39 +324,6 @@ private fun userTypeKind(parent: KtUserType): RefKind {
     }
 }
 
-private fun assignmentTarget(name: KtSimpleNameExpression): KtExpression {
-    var target: KtExpression = name
-    val parent = name.parent
-    if (parent is KtQualifiedExpression && parent.selectorExpression == name) {
-        target = parent
-    }
-
-    while (target.parent is KtParenthesizedExpression) {
-        target = target.parent as KtExpression
-    }
-
-    return target
-}
-
-private fun isWrite(name: KtSimpleNameExpression): Boolean {
-    val target = assignmentTarget(name)
-    val parent = target.parent
-    if (parent is KtBinaryExpression && parent.left == target &&
-        parent.operationToken in KtTokens.ALL_ASSIGNMENTS
-    ) {
-        return true
-    }
-
-    return parent is KtUnaryExpression && parent.operationToken in INCREMENT_TOKENS
-}
-
-private fun isAssignmentOperator(element: KtElement): Boolean {
-    val operation = element as? KtOperationReferenceExpression ?: return false
-    val parent = operation.parent
-    return (parent is KtBinaryExpression && parent.operationToken in KtTokens.ALL_ASSIGNMENTS) ||
-        (parent is KtUnaryExpression && parent.operationToken in INCREMENT_TOKENS)
-}
-
 /**
  * `with-args`: the call is given value arguments (`Instant.now(clock)` against `Instant.now()`).
  * `polling`: the call is inside a `while`/`do-while` loop, a `for` loop that `break`s, or a
@@ -404,8 +343,6 @@ private fun callFlags(element: KtElement, flags: MutableSet<String>) {
         flags += "polling"
     }
 }
-
-private val INCREMENT_TOKENS = setOf(KtTokens.PLUSPLUS, KtTokens.MINUSMINUS)
 
 /** The walk up from a call stops at its declaration; a lambda is a declaration too, but not where it stops. */
 private fun endsWalk(element: PsiElement): Boolean =

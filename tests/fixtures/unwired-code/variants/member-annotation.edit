@@ -1,0 +1,12 @@
+A framework annotation on a member (`@Inject`, an event handler) takes effect only on an instance:
+it keeps nothing alive in a class that nobody creates or registers.
+
+--- core/src/main/kotlin/demo/core/Handlers.kt
+fun over(value: Int): Int = value + 1
++++
+class Greeter {
+    @jakarta.inject.Inject
+    fun start() = println("start")
+}
+
+fun over(value: Int): Int = value + 1

@@ -1,0 +1,1 @@
++ error[unwired-code]: class `Greeter` is never used: nothing reachable from an entry point refers to it (with 1 member)

@@ -1,0 +1,2 @@
++ error[write-only-state]: `Gauge.level` is assigned but never read
++ error[write-only-state]: `Poller.job` is assigned but never read

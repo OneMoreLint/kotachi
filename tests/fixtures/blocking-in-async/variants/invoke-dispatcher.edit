@@ -1,0 +1,13 @@
+`Dispatchers.IO { ... }` is `withContext(Dispatchers.IO) { ... }`.
+
+--- src/main/kotlin/demo/Service.kt
+        Thread.sleep(100)
+        return 1
++++
+        Dispatchers.IO { Thread.sleep(100) }
+        return 1
+--- src/main/kotlin/demo/Service.kt
+import kotlinx.coroutines.Dispatchers
++++
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.invoke

@@ -3,6 +3,7 @@ package io.github.onemorelint.kotachi.rules
 import io.github.onemorelint.kotachi.semantic.Decl
 import io.github.onemorelint.kotachi.semantic.DeclKind
 import io.github.onemorelint.kotachi.semantic.Ref
+import java.util.TreeSet
 
 /**
  * A setting users can give that changes nothing: a field of a configuration class, or an
@@ -20,6 +21,15 @@ object InertConfigField : Rule {
     )
 
     private const val SPRING_PROPERTIES = "org.springframework.boot.context.properties.ConfigurationProperties"
+
+    /** Kora binds an interface with one of these from configuration; its settings are its zero-argument members. */
+    private val KORA_CONFIG = setOf(
+        "ru.tinkoff.kora.config.common.annotation.ConfigSource",
+        "ru.tinkoff.kora.config.common.annotation.ConfigValueExtractor",
+        "io.koraframework.config.common.annotation.ConfigSource",
+        "io.koraframework.config.common.annotation.ConfigMapper",
+    )
+    private val TYPE_NAME = Regex("""[\p{L}_][\p{L}\p{N}_]*(\.[\p{L}_][\p{L}\p{N}_]*)*""")
     private const val CLIKT = "ext|com.github.ajalt.clikt."
     private val CONFIG_NAME = Regex("""(Config|Configuration|Settings|Options|Properties|Preferences|Prefs)$""")
 
@@ -30,21 +40,24 @@ object InertConfigField : Rule {
 
     override fun check(program: Program): List<Finding> {
         val live = UnwiredCode.productionLive(program)
+        val kora = koraConfigs(program)
         val findings = ArrayList<Finding>()
         for (owner in program.decls.values) {
             if (owner.key !in live) {
                 continue
             }
 
-            val kind = configKind(program, owner) ?: continue
+            val kind = if (owner.key in kora) Kind.KORA else configKind(program, owner) ?: continue
             for (childKey in program.children[owner.key].orEmpty()) {
                 val field = program.decls.getValue(childKey)
                 if (!isSetting(program, field, kind)) {
                     continue
                 }
 
-                // Generated code (serializers, `copy`, `toString`) touches every field.
-                val reads = program.reads(field).filter { "generated" !in it.flags }
+                // Generated code (serializers, `copy`, `toString`, a config implementation) touches every field.
+                val overriders = program.overriders[field.key].orEmpty().mapNotNull { program.decls[it] }
+                val reads =
+                    (listOf(field) + overriders).flatMap { program.reads(it) }.filter { "generated" !in it.flags }
                 if (reads.any { !program.isTestRef(it) }) {
                     continue
                 }
@@ -60,7 +73,35 @@ object InertConfigField : Rule {
         SPRING("a Spring `@ConfigurationProperties` class"),
         COMMAND("a Clikt command"),
         NAMED("a configuration class (by its name)"),
+        KORA("a Kora configuration interface"),
     }
+
+    /** Interfaces Kora binds from configuration, and the interfaces their settings return, transitively. */
+    private fun koraConfigs(program: Program): Set<String> {
+        val interfaces = program.decls.values.filter { it.kind == DeclKind.INTERFACE && !program.isGenerated(it) }
+        val byName = interfaces.associateBy { it.fqName }
+        val found = interfaces.filter { decl -> decl.annotations.any { it in KORA_CONFIG } }.mapTo(TreeSet()) { it.key }
+        val pending = ArrayDeque(found)
+        while (pending.isNotEmpty()) {
+            for (child in program.children[pending.removeFirst()].orEmpty().mapNotNull { program.decls[it] }) {
+                if (!isKoraSetting(child)) {
+                    continue
+                }
+
+                TYPE_NAME.findAll(child.returnType.orEmpty()).mapNotNull { byName[it.value] }
+                    .filter { found.add(it.key) }
+                    .forEach { pending += it.key }
+            }
+        }
+
+        return found
+    }
+
+    private fun isKoraSetting(member: Decl): Boolean = "override" !in member.flags &&
+        (
+            member.kind == DeclKind.PROPERTY ||
+                (member.kind == DeclKind.FUN && member.params.isEmpty() && member.receiver == null)
+            )
 
     private fun configKind(program: Program, owner: Decl): Kind? {
         if (owner.kind != DeclKind.CLASS || program.isTest(owner) || program.isGenerated(owner)) {
@@ -80,15 +121,16 @@ object InertConfigField : Rule {
     }
 
     private fun isSetting(program: Program, field: Decl, kind: Kind): Boolean {
+        if (field.annotations.any { SKIPPED_FIELD.containsMatchIn(it) } || program.isJavaPropertyReferenced(field)) {
+            return false
+        }
+
+        // Every zero-argument member of a Kora interface is bound, a default value or not.
+        if (kind == Kind.KORA) {
+            return isKoraSetting(field)
+        }
+
         if (field.kind != DeclKind.PROPERTY || field.flags.any { it in COMPUTED_FLAGS }) {
-            return false
-        }
-
-        if (field.annotations.any { SKIPPED_FIELD.containsMatchIn(it) }) {
-            return false
-        }
-
-        if (program.isJavaPropertyReferenced(field)) {
             return false
         }
 

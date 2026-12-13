@@ -1,0 +1,14 @@
+An annotation the project declares, that no framework, reflection or processor reads, is documentation:
+the declarations it marks are as dead as any other, and the annotation dies with them.
+
+--- core/src/main/kotlin/demo/core/Markers.kt
++++
+package demo.core
+
+@Retention(AnnotationRetention.SOURCE)
+annotation class ThreadConfined
+
+@ThreadConfined
+class Retrier {
+    fun retry(block: () -> Unit) = repeat(3) { block() }
+}

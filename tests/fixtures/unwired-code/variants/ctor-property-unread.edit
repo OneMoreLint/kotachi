@@ -1,0 +1,11 @@
+A constructor property of a plain class that nothing reads is as dead as a body property; a named
+argument passes it a value and reads nothing.
+
+--- core/src/main/kotlin/demo/core/Labels.kt
+class Labelled(override val label: String) : HasLabel
++++
+class Labelled(override val label: String, val withBack: Boolean = false) : HasLabel
+--- app/src/main/kotlin/demo/app/Main.kt
+    println(demo.core.Labelled("x").label)
++++
+    println(demo.core.Labelled("x", withBack = true).label)

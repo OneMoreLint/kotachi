@@ -40,6 +40,8 @@ import org.jetbrains.kotlin.psi.KtValueArgumentList
 
 /** Resolves symbol keys and builds enclosing lambda/local/object [Frame] chains. */
 internal class FrameBuilder(private val walker: FileWalker) {
+    private val dispatchers = DispatcherResolver(this)
+
     fun KaSession.calleeKey(call: KtElement): String? {
         val symbol = when (call) {
             is KtCallElement -> call.resolveToCall()?.successfulFunctionCallOrNull()?.symbol
@@ -94,6 +96,7 @@ internal class FrameBuilder(private val walker: FileWalker) {
             kind = "lambda",
             callee = calleeId,
             calleeArgs = calleeArguments(call),
+            dispatcher = callDispatcher(call),
             suspend = suspend,
             inline = inline,
             chained = chainedCalls(call),
@@ -118,6 +121,15 @@ internal class FrameBuilder(private val walker: FileWalker) {
                 ?: (symbol as? KaVariableSymbol)?.let { "local|${name.getReferencedName()}" }
         }
     }.distinct().sorted()
+
+    /** The dispatcher [call]'s callee or arguments select; the last one wins, as in a context sum. */
+    private fun KaSession.callDispatcher(call: KtCallExpression): String? {
+        val arguments =
+            call.valueArguments.mapNotNull { it.getArgumentExpression() }.filter { it !is KtLambdaExpression }
+        return (listOfNotNull(call.calleeExpression) + arguments).mapNotNull {
+            with(dispatchers) { dispatcherOf(it) }
+        }.lastOrNull()
+    }
 
     /** Calls applied to [call]'s result, as in `flow { ... }.flowOn(Dispatchers.IO)`. */
     private fun KaSession.chainedCalls(call: KtCallExpression): List<String> {
@@ -145,6 +157,12 @@ internal class FrameBuilder(private val walker: FileWalker) {
         callee?.let { targetOf(it)?.first }?.let { chained += it }
         for (valueArg in selector.valueArguments) {
             val arg = valueArg.getArgumentExpression() ?: continue
+            val dispatcher = with(dispatchers) { dispatcherOf(arg) }
+            if (dispatcher != null) {
+                chained += "arg:$dispatcher"
+                continue
+            }
+
             val name = (arg as? KtDotQualifiedExpression)?.selectorExpression as? KtNameReferenceExpression
                 ?: arg as? KtNameReferenceExpression
             val symbol = name?.mainReference?.resolveToSymbol() ?: continue

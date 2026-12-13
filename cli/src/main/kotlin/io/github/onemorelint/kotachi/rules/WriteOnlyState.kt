@@ -32,6 +32,23 @@ object WriteOnlyState : Rule {
         "external",
     )
 
+    /** Class annotations of dependency injectors: they construct the class and inject through its constructor. */
+    private val CONSTRUCTING_ANNOTATIONS = setOf(
+        "org.springframework.stereotype.Component",
+        "org.springframework.stereotype.Service",
+        "org.springframework.stereotype.Repository",
+        "org.springframework.stereotype.Controller",
+        "org.springframework.web.bind.annotation.RestController",
+        "ru.tinkoff.kora.common.Component",
+        "ru.tinkoff.kora.common.annotation.Root",
+        "javax.inject.Singleton",
+        "jakarta.inject.Singleton",
+        "com.google.inject.Singleton",
+        "org.koin.core.annotation.Single",
+        "org.koin.core.annotation.Factory",
+        "dagger.hilt.android.lifecycle.HiltViewModel",
+    )
+
     override fun check(program: Program): List<Finding> {
         val findings = ArrayList<Finding>()
         for (decl in program.decls.values) {
@@ -75,6 +92,15 @@ object WriteOnlyState : Rule {
     private fun readThroughOverride(program: Program, decl: Decl): Boolean =
         decl.modality == "abstract" || program.overriders[decl.key].orEmpty().isNotEmpty()
 
+    /**
+     * Serializers and ORMs read the properties of the classes they annotate. A dependency injector
+     * only constructs its classes; it reads their state no more than any caller does.
+     */
+    private fun readByFramework(program: Program, decl: Decl): Boolean =
+        program.hasFrameworkAnnotation(decl) || program.ancestors(decl).any { owner ->
+            owner.annotations.any { program.isFrameworkAnnotation(it) && it !in CONSTRUCTING_ANNOTATIONS }
+        }
+
     private fun isCandidate(program: Program, decl: Decl): Boolean {
         if (decl.kind != DeclKind.PROPERTY || "var" !in decl.flags || decl.flags.any { it in INDIRECT_FLAGS }) {
             return false
@@ -88,10 +114,7 @@ object WriteOnlyState : Rule {
             return false
         }
 
-        // Serializers, ORMs and dependency injection read the properties of the classes they annotate.
-        if (program.hasFrameworkAnnotation(decl) ||
-            program.ancestors(decl).any { program.hasFrameworkAnnotation(it) }
-        ) {
+        if (readByFramework(program, decl)) {
             return false
         }
 

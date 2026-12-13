@@ -3,5 +3,8 @@ plugins {
     application
 }
 repositories { mavenCentral() }
-dependencies { testImplementation(kotlin("test")) }
+dependencies {
+    compileOnly("jakarta.inject:jakarta.inject-api:2.0.1")
+    testImplementation(kotlin("test"))
+}
 application { mainClass.set("demo.MainKt") }

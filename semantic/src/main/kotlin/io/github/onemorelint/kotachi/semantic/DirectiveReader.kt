@@ -148,8 +148,12 @@ internal class DirectiveReader(private val walker: FileWalker) {
         file.accept(
             object : PsiRecursiveElementWalkingVisitor() {
                 override fun visitElement(element: PsiElement) {
-                    val nonComment = element !is PsiWhiteSpace && element !is PsiComment
-                    if (element.firstChild == null && nonComment && element.textLength > 0) {
+                    // A KDoc is a comment with parts of its own (text, tags), none of them code.
+                    if (element is PsiComment) {
+                        return
+                    }
+
+                    if (element.firstChild == null && element !is PsiWhiteSpace && element.textLength > 0) {
                         lines += lineOf(element.textRange.startOffset)
                     }
 

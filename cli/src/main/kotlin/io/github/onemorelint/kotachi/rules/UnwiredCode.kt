@@ -33,14 +33,11 @@ object UnwiredCode : Rule {
         "UnusedPrivateFunction",
     )
 
-    /** Annotations in otherwise inert packages that do make a declaration reachable from outside. */
-    private val ROOT_ANNOTATIONS = setOf("kotlin.js.JsExport", "kotlin.jvm.JvmStatic", "kotlin.native.CName")
-
     override fun check(program: Program): List<Finding> {
         val roots = Roots(program)
         val prodLive = reach(program, roots, includeTests = false, honorSuppressions = true)
         val allLive = reach(program, roots, includeTests = true, honorSuppressions = true)
-        val candidates = program.decls.values.filter { isCandidate(program, it) }
+        val candidates = program.decls.values.filter { isCandidate(roots, it) }
         val dead = candidates.filter { it.key !in allLive }.mapTo(TreeSet()) { it.key }
         val testOnly = candidates.filter { it.key in allLive && it.key !in prodLive }.mapTo(TreeSet()) { it.key }
 
@@ -56,7 +53,8 @@ object UnwiredCode : Rule {
     fun productionLive(program: Program): SortedSet<String> =
         reach(program, Roots(program), includeTests = false, honorSuppressions = true)
 
-    fun isCandidate(program: Program, decl: Decl): Boolean {
+    private fun isCandidate(roots: Roots, decl: Decl): Boolean {
+        val program = roots.program
         if (program.isTest(decl) || program.isGenerated(decl)) {
             return false
         }
@@ -65,112 +63,12 @@ object UnwiredCode : Rule {
             return false
         }
 
-        val skipFlags = setOf("ctor-property", "override", "operator", "expect", "actual", "external")
-        return decl.flags.none { it in skipFlags }
-    }
-
-    /** Why each root is a root; also what the evidence line cites. */
-    private class Roots(val program: Program) {
-        val reasons: TreeMap<String, String> = TreeMap()
-
-        /**
-         * Properties whose initializer registers them with their class through an inherited member
-         * on the implicit `this`, as table DSLs do (`val byName = index(...)`, `val id = integer("id")`):
-         * declaring them is the use.
-         */
-        val selfRegistering = TreeSet<String>()
-        private val mainClassesByUnit: Map<String, Set<String>> = program.units.mapValues { (_, unit) ->
-            unit.mainClasses.mapTo(TreeSet()) { it.replace('$', '.') }
-        }
-
-        init {
-            for (decl in program.decls.values) {
-                reason(decl)?.let { reasons[decl.key] = it }
-                if ("registers-itself" in decl.flags) {
-                    selfRegistering += decl.key
-                }
-            }
-        }
-
-        fun suppressed(decl: Decl): Boolean =
-            decl.suppressedBy.any { id -> program.suppressions[id]?.ids?.any { it in DEAD_CODE_SUPPRESSIONS } == true }
-
-        private fun reason(decl: Decl): String? {
-            if (program.isTest(decl)) {
-                return null
-            }
-
-            val unit = program.units[decl.unit]
-            return when {
-                "main" in decl.flags -> "main function"
-
-                isApplicationMain(decl) -> "application main class"
-
-                program.isGenerated(decl) -> "generated code"
-
-                unit?.isLibrary == true && program.isEffectivelyPublic(decl) -> "public API of a published module"
-
-                program.openWorld && program.isEffectivelyPublic(decl) -> "public API used by excluded modules"
-
-                decl.annotations.any { isRootAnnotation(it) } -> "framework annotation"
-
-                decl.kind == DeclKind.PROPERTY && inAnnotatedClass(program, decl) ->
-                    "property of a framework-annotated class"
-
-                decl.visibility != "private" && decl.name in program.javaIdentifiers ->
-                    "named in Java sources or another build variant"
-
-                namedInText(decl) -> "named in a resource or string"
-
-                decl.flags.any { it in setOf("expect", "actual", "external") } -> "platform declaration"
-
-                "operator" in decl.flags && decl.parent == null -> "top-level operator"
-
-                else -> null
-            }
-        }
-
-        private fun isApplicationMain(decl: Decl): Boolean {
-            val mainClasses = mainClassesByUnit[decl.unit].orEmpty()
-            if (mainClasses.isEmpty()) {
-                return false
-            }
-
-            if (decl.kind in TYPE_KINDS) {
-                return decl.fqName in mainClasses
-            }
-
-            return decl.kind == DeclKind.FUN && decl.parent == null && decl.name == "main" &&
-                fileFacadeName(decl) in mainClasses
-        }
-
-        private fun namedInText(decl: Decl): Boolean {
-            if (decl.fqName in program.resourceNames) {
-                return true
-            }
-
-            if (decl.parent == null && decl.kind !in TYPE_KINDS) {
-                val jvmName = "${fileFacadeName(decl)}.${decl.name}"
-                if (jvmName in program.resourceNames) {
-                    return true
-                }
-            }
-
+        if ("ctor-property" in decl.flags && decl.key !in roots.plainCtorProperties) {
             return false
         }
 
-        private fun fileFacadeName(decl: Decl): String {
-            val pkg = decl.fqName.removeSuffix(decl.name).removeSuffix(".")
-            val facade =
-                decl.pos.file.substringAfterLast('/').removeSuffix(".kt").replaceFirstChar { it.uppercase() } + "Kt"
-            return listOf(pkg, facade).filter { it.isNotEmpty() }.joinToString(".")
-        }
-
-        private fun inAnnotatedClass(program: Program, decl: Decl): Boolean = program.ancestors(decl).any { parent ->
-            parent.annotations.any { isRootAnnotation(it) } && parent.kind != DeclKind.ANNOTATION_CLASS
-        }
-
-        fun isRootAnnotation(name: String): Boolean = name in ROOT_ANNOTATIONS || isFrameworkAnnotation(name)
+        val skipFlags = setOf("override", "operator", "expect", "actual", "external")
+        return decl.flags.none { it in skipFlags }
     }
 
     private fun reach(
@@ -212,8 +110,12 @@ object UnwiredCode : Rule {
             val key = work.removeFirst()
             val decl = program.decls.getValue(key)
             decl.parent?.let { mark(it) }
+            val generated = program.isGenerated(decl)
             for (ref in program.outgoing[key].orEmpty()) {
-                if (program.isUse(ref) && (includeTests || !program.isTestRef(ref))) {
+                // A named argument (`Window(title = ...)`) passes a value in; it reads nothing.
+                val uses =
+                    program.isUse(ref) && "argument-name" !in ref.flags && (includeTests || !program.isTestRef(ref))
+                if (uses && !(generated && roots.usableOnlyByName(ref.to))) {
                     mark(ref.to)
                 }
             }
@@ -230,7 +132,9 @@ object UnwiredCode : Rule {
                 val member = program.decls.getValue(child)
                 // A class the runtime instantiates (framework, service loader, Java) is used through its supertypes.
                 val frameworkUse = key in roots.reasons && "override" in member.flags
-                if (frameworkUse || child in roots.selfRegistering || comesAliveWithParent(member, live)) {
+                val alongWith = child in roots.selfRegistering || child in roots.deferred ||
+                    comesAliveWithParent(roots, member, live)
+                if (frameworkUse || alongWith) {
                     mark(child)
                 }
             }
@@ -240,11 +144,12 @@ object UnwiredCode : Rule {
     }
 
     /** Members a live class needs no reference to: the runtime, the compiler or a supertype calls them. */
-    private fun comesAliveWithParent(member: Decl, live: Set<String>): Boolean = member.kind == DeclKind.ENUM_ENTRY ||
-        member.kind == DeclKind.COMPANION ||
-        "ctor-property" in member.flags ||
-        "operator" in member.flags ||
-        member.overrides.any { it.startsWith("ext|") || it in live }
+    private fun comesAliveWithParent(roots: Roots, member: Decl, live: Set<String>): Boolean =
+        member.kind == DeclKind.ENUM_ENTRY ||
+            member.kind == DeclKind.COMPANION ||
+            ("ctor-property" in member.flags && member.key !in roots.plainCtorProperties) ||
+            "operator" in member.flags ||
+            member.overrides.any { it.startsWith("ext|") || it in live }
 
     // ---------------------------------------------------------------------- dead
 
@@ -482,7 +387,7 @@ object UnwiredCode : Rule {
                 val parent = decl.parent
                 val parentKeptBySuppression =
                     parent != null && parent !in prodLiveWithout && parent in prodLiveWithSuppressions
-                suppression.id in decl.suppressedBy && isCandidate(program, decl) &&
+                suppression.id in decl.suppressedBy && isCandidate(roots, decl) &&
                     decl.key !in prodLiveWithout && !parentKeptBySuppression
             }
             val topHidden = hidden.filter { h -> hidden.none { it.key == h.parent } }
@@ -525,13 +430,6 @@ object UnwiredCode : Rule {
     }
 
     private const val MAX_LISTED = 5
-    private val TYPE_KINDS = setOf(
-        DeclKind.CLASS,
-        DeclKind.INTERFACE,
-        DeclKind.OBJECT,
-        DeclKind.ENUM_CLASS,
-        DeclKind.ANNOTATION_CLASS,
-    )
 }
 
 fun plural(count: Int, noun: String): String = if (count == 1) "1 $noun" else "$count ${pluralNoun(noun)}"

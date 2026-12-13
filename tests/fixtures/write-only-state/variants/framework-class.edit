@@ -5,7 +5,11 @@ A framework-annotated class (ORM entity, serializable DTO) is read by its framew
 +++
 package demo
 
+@Retention(AnnotationRetention.RUNTIME)
 annotation class Persisted
+
+/** Stands in for an ORM: it finds its classes by the annotation and reads their fields. */
+fun isPersisted(type: Class<*>): Boolean = type.isAnnotationPresent(Persisted::class.java)
 --- src/main/kotlin/demo/Tracker.kt
 class Tracker {
 +++

@@ -1,0 +1,8 @@
+A parameter that only forwards another overwide one gets no null either: the function holding the null handling is reported too.
+
+--- src/main/kotlin/demo/Greeting.kt
+fun greet(name: String?): String = "hello, " + (name ?: "stranger")
++++
+fun greet(name: String?): String = welcome(name, "hello")
+
+private fun welcome(name: String?, word: String): String = "$word, " + (name ?: "stranger")

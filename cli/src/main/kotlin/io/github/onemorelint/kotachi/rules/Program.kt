@@ -131,6 +131,20 @@ class Program(
     fun isOutsideApi(decl: Decl): Boolean =
         (units[decl.unit]?.isLibrary == true || openWorld) && isEffectivelyPublic(decl)
 
+    /**
+     * Annotation classes declared here that nothing can act on: their own annotations are inert
+     * (`@Retention`, `@Target`), and no code, Java or resource names them except to annotate.
+     * A framework knows only its own annotations and those meta-annotated with them.
+     */
+    internal val inertProjectAnnotations: SortedSet<String> by lazy {
+        decls.values.filter { decl ->
+            decl.kind == DeclKind.ANNOTATION_CLASS && !isOutsideApi(decl) &&
+                decl.annotations.none { isFrameworkAnnotationName(it) } &&
+                incoming[decl.key].orEmpty().all { it.kind == RefKind.ANNOTATION || it.kind == RefKind.IMPORT } &&
+                decl.name !in javaIdentifiers && decl.fqName !in resourceNames
+        }.mapTo(TreeSet()) { it.fqName }
+    }
+
     /** Annotations other than Kotlin's and the JDK's own: a framework may call or construct the declaration. */
     fun hasFrameworkAnnotation(decl: Decl): Boolean = decl.annotations.any { isFrameworkAnnotation(it) }
 
@@ -141,13 +155,22 @@ class Program(
     }
 }
 
+/** [name] is not Kotlin's or the JDK's, nor declared here for no one to act on. */
+internal fun Program.isFrameworkAnnotation(name: String): Boolean =
+    isFrameworkAnnotationName(name) && name !in inertProjectAnnotations
+
+/** Handed to a call as a type or a class literal (`fromJson<Page>()`, `Page::class.java`): reflection may use it. */
+internal fun Program.handedToCallAsType(decl: Decl): Boolean = incoming[decl.key].orEmpty().any {
+    it.kind == RefKind.CALLABLE_REF || (it.kind != RefKind.CALL && it.argOf != null)
+}
+
 /** Java or inactive-variant sources name [decl] or its JVM getter (`getFoo`, `isFoo`). */
 internal fun Program.isJavaPropertyReferenced(decl: Decl): Boolean {
     val capitalized = decl.name.replaceFirstChar { it.uppercase() }
     return listOf(decl.name, "get$capitalized", "is$capitalized").any { it in javaIdentifiers }
 }
 
-internal fun isFrameworkAnnotation(name: String): Boolean = name in LIFECYCLE_ANNOTATIONS ||
+private fun isFrameworkAnnotationName(name: String): Boolean = name in LIFECYCLE_ANNOTATIONS ||
     (name !in INERT_ANNOTATIONS && INERT_ANNOTATION_PACKAGES.none { name.startsWith(it) })
 
 /** Annotations in otherwise inert packages that a container acts on: it calls or injects the declaration. */

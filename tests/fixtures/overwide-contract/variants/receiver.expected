@@ -1,0 +1,2 @@
++ error[overwide-contract]: the receiver of `percentOf` admits `null`, but no call passes it
++ error[overwide-contract]: the receiver of `tagged` admits `null`, but no call passes it

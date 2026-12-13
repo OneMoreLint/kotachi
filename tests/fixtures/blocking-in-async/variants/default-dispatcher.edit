@@ -1,0 +1,12 @@
+`Dispatchers.Default` has a thread per core for CPU work: blocking there is no offload, whatever the name it is held under.
+
+--- src/main/kotlin/demo/Service.kt
+class Service(private val scope: CoroutineScope, private val root: File) {
++++
+class Service(private val scope: CoroutineScope, private val root: File) {
+    private val workDispatcher = Dispatchers.Default
+
+--- src/main/kotlin/demo/Service.kt
+        scope.launch(Dispatchers.IO) {
++++
+        scope.launch(workDispatcher) {

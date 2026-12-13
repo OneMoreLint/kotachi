@@ -1,0 +1,27 @@
+A dependency injector constructs its classes and reads none of their state: `@Singleton` silences nothing.
+Nor does an annotation the project declares and nothing reads.
+
+--- src/main/kotlin/demo/Poller.kt
++++
+package demo
+
+@jakarta.inject.Singleton
+class Poller {
+    private var job: String? = null
+
+    fun start() {
+        job = "started"
+    }
+}
+
+/** Documents that the class measures something; nothing reads it. */
+annotation class Measured
+
+@Measured
+class Gauge {
+    private var level = 0
+
+    fun set(value: Int) {
+        level = value
+    }
+}

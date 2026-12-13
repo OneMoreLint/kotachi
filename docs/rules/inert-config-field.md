@@ -28,6 +28,10 @@ Configuration classes are:
   settings are the properties delegated to `option(...)` and `argument(...)`;
 - classes named `*Config`, `*Configuration`, `*Settings`, `*Options`, `*Properties`,
   `*Preferences` or `*Prefs`, whose settings are their stored properties.
+- Kora configuration interfaces (`@ConfigSource`, `@ConfigValueExtractor`, and Kora 2's
+  `@ConfigSource` and `@ConfigMapper`) and the interfaces their settings return, whose settings
+  are their zero-argument functions and properties, with a default or not. Kora generates the
+  implementation, so a read through it counts and its own code does not.
 
 A read is any use from code that is not generated, except an assignment and a named argument
 that passes a value in (`ServerConfig(timeoutSeconds = 10)`). A field only tests read is reported,

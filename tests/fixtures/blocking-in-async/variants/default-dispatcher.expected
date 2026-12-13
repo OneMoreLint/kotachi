@@ -1,0 +1,1 @@
++ error[blocking-in-async]: coroutine body passed to `launch` in `Service.startOnIo` calls blocking function `kotlin.io.writeText`

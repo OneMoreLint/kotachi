@@ -21,16 +21,23 @@ error[blocking-in-async]: suspend function `Service.loadConfig` reaches blocking
 The table of blocking functions is in [`BlockingInAsync.kt`](../../cli/src/main/kotlin/io/github/onemorelint/kotachi/rules/BlockingInAsync.kt):
 `Thread.sleep`, `runBlocking`, `Thread.join`, `Process.waitFor`, `Future.get`,
 `CompletableFuture.get/join`, `CountDownLatch.await`, `BlockingQueue.take/put`,
-`Semaphore.acquire`, `HttpClient.send`, OkHttp `Call.execute`, JDBC, `URL.openStream`, and
-`kotlin.io`/`java.nio.file.Files` reads and writes. Calls are matched by their resolved
-symbol, not by name. The search follows plain project functions up to four calls deep; a
-suspend callee is reported on its own.
+`Semaphore.acquire`, `HttpClient.send`, OkHttp `Call.execute`, JDBC, `URL.openStream`,
+`kotlin.io`/`java.nio.file.Files` reads and writes, and Bukkit's `YamlConfiguration.loadConfiguration`
+and `FileConfiguration.load/save`. Calls are matched by their resolved symbol, not by name. The
+search follows plain project functions up to four calls deep; a suspend callee is reported on its
+own. A call to an interface or abstract member follows its implementation when production has
+exactly one (`store.load()` through a `Store` interface).
+
+Which dispatcher a call moves to is read from the value it is given, not from its name: the
+dispatcher is followed through `val`s (`private val db = executor.asCoroutineDispatcher()`),
+`+` and `limitedParallelism`.
 
 ## When it stays silent
 
 Variants in [`tests/fixtures/blocking-in-async/variants/`](../../tests/fixtures/blocking-in-async/variants/):
 
-- the call is inside `withContext(<dispatcher>)`, `launch(<dispatcher>)`, `async(<dispatcher>)` or `runInterruptible`, with a dispatcher other than `Main`/`Unconfined`, or inside a flow with `flowOn(<dispatcher>)`; a combined context (`NonCancellable + Dispatchers.IO`) and an injected dispatcher (`launch(ioDispatcher)`) count;
+- the call is inside `withContext(<dispatcher>)`, `launch(<dispatcher>)`, `async(<dispatcher>)`, `<dispatcher> { }` or `runInterruptible`, or inside a flow with `flowOn(<dispatcher>)`, where the dispatcher is meant for blocking work: `Dispatchers.IO`, a pool from `asCoroutineDispatcher()`, `newFixedThreadPoolContext` or `newSingleThreadContext`, or one passed in through a parameter (`launch(ioDispatcher)`), the caller's choice; a combined context (`NonCancellable + Dispatchers.IO`) counts. `Dispatchers.Default` (a thread per core, for CPU work), `Main` and `Unconfined` do not count, under any name;
+- the call goes through an interface or abstract member with several production implementations: which one runs is the caller's choice;
 - the code is a suspend lambda kept in a property or a default value: it runs where its caller runs it;
 - every production caller of the suspend function already calls it on such a dispatcher;
 - the code runs in `runBlocking { }` (a bridge from blocking code), a thread, or a callback; a plain non-suspend function is never called "async";

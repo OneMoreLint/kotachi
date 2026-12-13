@@ -3,6 +3,7 @@ package io.github.onemorelint.kotachi.rules
 import io.github.onemorelint.kotachi.semantic.Decl
 import io.github.onemorelint.kotachi.semantic.DeclKind
 import io.github.onemorelint.kotachi.semantic.Frame
+import io.github.onemorelint.kotachi.semantic.INJECTED_DISPATCHER
 import io.github.onemorelint.kotachi.semantic.Pos
 import io.github.onemorelint.kotachi.semantic.Ref
 import io.github.onemorelint.kotachi.semantic.RefKind
@@ -84,6 +85,12 @@ object BlockingInAsync : Rule {
             "java.io.FileInputStream.read" to "wrap file reads in `withContext(Dispatchers.IO)`",
             "java.io.FileOutputStream.write" to "wrap file writes in `withContext(Dispatchers.IO)`",
             "java.io.BufferedReader.readLine" to "wrap the reads in `withContext(Dispatchers.IO)`",
+            "org.bukkit.configuration.file.YamlConfiguration.loadConfiguration" to
+                "wrap config file reads in `withContext(Dispatchers.IO)`",
+            "org.bukkit.configuration.file.FileConfiguration.load" to
+                "wrap config file reads in `withContext(Dispatchers.IO)`",
+            "org.bukkit.configuration.file.FileConfiguration.save" to
+                "wrap config file writes in `withContext(Dispatchers.IO)`",
         ),
     )
 
@@ -96,11 +103,17 @@ object BlockingInAsync : Rule {
         "ext|kotlinx.coroutines.invoke",
     )
 
-    /** Dispatchers that do not take blocking work off the caller's thread pool. */
-    private val NON_BLOCKING_DISPATCHERS = setOf(
-        "ext|kotlinx.coroutines.Dispatchers.Main",
-        "ext|kotlinx.coroutines.Dispatchers.Unconfined",
-        "ext|kotlin.coroutines.EmptyCoroutineContext",
+    /**
+     * Where a dispatcher meant for blocking work comes from ([Frame.dispatcher]). `Dispatchers.Default` is not
+     * one: it has a thread per core, for CPU work. A dispatcher passed in is the caller's choice.
+     */
+    private val BLOCKING_POOLS = setOf(
+        "ext|kotlinx.coroutines.Dispatchers.IO",
+        "ext|kotlinx.coroutines.IO",
+        "ext|kotlinx.coroutines.asCoroutineDispatcher",
+        "ext|kotlinx.coroutines.newFixedThreadPoolContext",
+        "ext|kotlinx.coroutines.newSingleThreadContext",
+        INJECTED_DISPATCHER,
     )
 
     /** Coroutine builders whose body is not a coroutine-thread context to protect. */
@@ -191,7 +204,7 @@ object BlockingInAsync : Rule {
 
                     frame.callee in BRIDGES -> return Context.Elsewhere
 
-                    frame.callee in DISPATCHING && offloads(frame.calleeArgs) -> return Context.Offloaded
+                    frame.callee in DISPATCHING && frame.dispatcher in BLOCKING_POOLS -> return Context.Offloaded
 
                     offloadedByChain(frame) -> return Context.Offloaded
 
@@ -205,22 +218,28 @@ object BlockingInAsync : Rule {
             return Context.Body
         }
 
-        private fun offloads(args: List<String>): Boolean {
-            val passesDispatcher = args.any {
-                it.startsWith("ext|kotlinx.coroutines.Dispatchers.") || it.contains("Dispatcher") ||
-                    it.contains("dispatcher")
-            }
-
-            return passesDispatcher && args.none { it in NON_BLOCKING_DISPATCHERS }
-        }
-
         private fun offloadedByChain(frame: Frame): Boolean = "ext|kotlinx.coroutines.flow.flowOn" in frame.chained &&
-            frame.chained.any { it.startsWith("arg:") && it.removePrefix("arg:") !in NON_BLOCKING_DISPATCHERS }
+            frame.chained.any { it.startsWith("arg:") && it.removePrefix("arg:") in BLOCKING_POOLS }
 
         /** A suspend function whose every production caller already moved to a blocking dispatcher. */
         fun alwaysOffloadedByCallers(key: String): Boolean {
             val calls = program.incoming[key].orEmpty().filter { it.kind == RefKind.CALL && !program.isTestRef(it) }
             return calls.isNotEmpty() && calls.all { context(it) == Context.Offloaded }
+        }
+
+        /**
+         * The body a call to an abstract member runs when production has exactly one implementation of it
+         * (`store.load()` through an interface). With several, which one runs is the caller's choice.
+         */
+        private fun soleImplementation(callee: Decl): List<String> {
+            if (callee.modality != "abstract") {
+                return emptyList()
+            }
+
+            val implementations = program.overriders[callee.key].orEmpty().mapNotNull { program.decls[it] }
+                .filter { !program.isTest(it) }
+            val sole = implementations.singleOrNull()?.takeIf { it.modality != "abstract" }
+            return listOfNotNull(sole?.key)
         }
 
         /** Blocking calls reachable from [start] through plain project functions, each with its call chain. */
@@ -251,7 +270,8 @@ object BlockingInAsync : Rule {
                         continue
                     }
 
-                    for (inner in program.outgoing[target].orEmpty()) {
+                    val bodies = listOf(target) + soleImplementation(callee)
+                    for (inner in bodies.flatMap { program.outgoing[it].orEmpty() }) {
                         if (context(inner) == Context.Body) {
                             next += inner to (chain + ref)
                         }

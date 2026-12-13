@@ -448,7 +448,16 @@ internal class FileWalker(
         }
 
         val units = model.units.sortedBy { it.id }.map {
-            UnitFacts(it.id, it.projectPath, it.sourceSet, it.isTest, it.isLibrary, it.mainClasses.sorted())
+            val libraries = it.classpath.map { path -> path.substringAfterLast('/').substringAfterLast('\\') }
+            UnitFacts(
+                it.id,
+                it.projectPath,
+                it.sourceSet,
+                it.isTest,
+                it.isLibrary,
+                it.mainClasses.sorted(),
+                libraries.sorted(),
+            )
         }
         val facts = ProgramFacts(
             formatVersion = FACTS_FORMAT_VERSION,

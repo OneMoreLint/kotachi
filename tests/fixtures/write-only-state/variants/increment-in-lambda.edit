@@ -1,0 +1,13 @@
+An increment that ends a lambda is the lambda's result, and `synchronized` as a statement throws it away: it only assigns.
+
+--- src/main/kotlin/demo/Tracker.kt
+        count++
+        if (count > 100) {
+            println("busy")
+        }
++++
+        synchronized(this) { count++ }
+--- src/test/kotlin/demo/TrackerTest.kt
+        assertEquals(1, tracker.count)
++++
+        tracker.record("b")

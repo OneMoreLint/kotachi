@@ -1,0 +1,1 @@
++ error[blocking-in-async]: suspend function `Service.loadStored` reaches blocking function `kotlin.io.readText`

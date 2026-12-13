@@ -1,0 +1,24 @@
+A final class's constructor is a call like any other: `Pager` is never constructed with a null `start`.
+A data class keeps its constructor (`copy` passes its properties back), and so does a class handed to
+a call as a type, which may be built by reflection with nulls.
+
+--- src/main/kotlin/demo/Pager.kt
++++
+package demo
+
+class Pager(private val pages: List<String>, start: String?) {
+    val current: Int = if (start == null) 0 else pages.indexOf(start)
+}
+
+data class Page(val title: String?)
+
+class Cursor(val at: String?)
+
+inline fun <reified T> decode(text: String): T? = if (text.isEmpty()) null else T::class.java.cast(text)
+--- src/main/kotlin/demo/Main.kt
+    println(Caller.call())
++++
+    println(Caller.call())
+    println(Pager(listOf("a"), "a").current)
+    println(Page("a"))
+    println(Cursor("a").at + decode<Cursor>(""))

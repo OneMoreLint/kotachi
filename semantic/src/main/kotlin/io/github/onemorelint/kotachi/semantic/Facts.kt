@@ -6,7 +6,7 @@ import kotlinx.serialization.Serializable
  * Bumped on every change to the shape or meaning of [ProgramFacts]. Facts with another
  * version are never read: they come from another kotachi and are treated as absent.
  */
-const val FACTS_FORMAT_VERSION = 10
+const val FACTS_FORMAT_VERSION = 11
 
 /**
  * Everything the rules know about a program, extracted in one run from one build model.
@@ -46,6 +46,8 @@ data class UnitFacts(
     val isTest: Boolean,
     val isLibrary: Boolean,
     val mainClasses: List<String>,
+    /** File names of the libraries on the unit's classpath, as `jackson-databind-2.17.2.jar`. */
+    val libraries: List<String> = emptyList(),
 )
 
 @Serializable
@@ -119,7 +121,10 @@ data class Decl(
     val overrides: List<String> = emptyList(),
     /** Supertypes of a class with their type arguments, as project keys or `ext|...` plus `<args>`. */
     val supertypes: List<String> = emptyList(),
+    /** A function's value parameters; a class's primary constructor parameters, when it has no other constructor. */
     val params: List<Param> = emptyList(),
+    /** A function's extension receiver, as `Int?` in `fun Int?.percentOf()`, named `this`. */
+    val receiver: Param? = null,
     val returnType: String? = null,
     /** Ids of the [Suppression]s in effect for this declaration at any enclosing scope. */
     val suppressedBy: List<String> = emptyList(),
@@ -182,12 +187,18 @@ data class Ref(
 
 @Serializable
 data class Arg(
+    /** Index into the callee's [Decl.params], or [RECEIVER_ARG] for its extension receiver. */
     val param: Int,
     /** The argument's type admits null (nullable or a platform type). */
     val nullable: Boolean,
     val nullLiteral: Boolean,
     val pos: Pos,
+    /** The argument is the caller's own parameter at this index, passed on as it is (`put(item)` in `putOne(item)`). */
+    val forwards: Int? = null,
 )
+
+/** [Arg.param] of the extension receiver: `x` in `x.f()`. */
+const val RECEIVER_ARG = -1
 
 @Serializable
 data class Frame(
@@ -197,11 +208,17 @@ data class Frame(
     val callee: String? = null,
     /** Names in the callee's other arguments (`Dispatchers.IO`), resolved; a parameter or local as `local|<name>`. */
     val calleeArgs: List<String> = emptyList(),
+    /**
+     * The dispatcher the callee or its arguments select, followed through `val`s: an `ext|` property or the call
+     * that made it (`ext|kotlinx.coroutines.asCoroutineDispatcher`), or [INJECTED_DISPATCHER]. Null if none.
+     */
+    val dispatcher: String? = null,
     val suspend: Boolean = false,
     /** The callee is inline and runs the lambda in place, in the caller's context. */
     val inline: Boolean = false,
     /**
-     * Calls applied to the callee's result, and `arg:`-prefixed targets of their arguments (`flowOn(Dispatchers.IO)`).
+     * Calls applied to the callee's result, and `arg:`-prefixed targets of their arguments; for a dispatcher,
+     * where it comes from, as in [dispatcher] (`flowOn(Dispatchers.IO)`).
      */
     val chained: List<String> = emptyList(),
     /** Source span of the lambda, local function or object expression. */

@@ -32,9 +32,19 @@ error[unwired-code]: function `isEven` and 1 more declaration are never used: on
   with `--exclude`;
 - declarations with a framework annotation (anything outside Kotlin's, the JDK's and the
   common nullness/visibility annotation packages, plus `@PostConstruct`, `@PreDestroy` and
-  `@Resource`), and properties of such classes;
-- names that appear in Java sources, in resources (`META-INF/services`, Spring and other
-  configuration), or in Kotlin string literals (`Class.forName("…")`);
+  `@Resource`), and properties of such classes. Three kinds of annotation do not count:
+  - an annotation the project declares itself, that is not meta-annotated by a framework and
+    that no code, Java or resource names except to annotate: nothing can act on it;
+  - a codec request (`@Serializable`, Moshi's `@JsonClass`, Kora's `@Json`) on a class without
+    supertypes, which only code that names the class can (de)serialize;
+  - an annotation on a member (`@EventHandler`, `@Inject`) of a class that has no framework
+    annotation itself: the framework calls it on an instance someone creates or registers, so
+    the member comes alive with its class and does not keep it alive. Test runners and JMH,
+    which create the class themselves, are the exception;
+- names that appear in the code of Java sources (not their comments; protocol buffer and gRPC
+  stubs are skipped), in resources (`META-INF/services`, Spring and other configuration), or in
+  Kotlin string literals (`Class.forName("…")`). An override is not kept alive by its name: it
+  lives with its class;
 - Android: classes named in the module's manifests (`android:name`, `backupAgent`,
   `targetActivity`, …) and the instrumentation runner; names in the source sets of the flavors
   and build types kotachi does not analyze (it analyzes one debug variant).
@@ -45,11 +55,19 @@ the runtime calls without a reference: enum entries, companions, constructor pro
 operators, overrides of live or external members, and properties that register themselves
 with their class (`val byName = index(...)` in table DSLs).
 
+Constructor properties come alive with their class only where something may read them
+without a reference: in data and value classes, in classes with a framework annotation (on the
+class or the property), in classes created by code kotachi cannot see (Java, a resource, a
+framework), in classes handed to a call as a type (`fromJson<Page>()`), and in every class of a
+module that has a reflective serializer (Jackson, Gson, Moshi, Firebase) on its classpath.
+Elsewhere an unread constructor property is reported like a body property; a named argument
+(`Window(withBack = true)`) passes it a value and reads nothing.
+
 ## When it stays silent
 
 Each guard has a variant in [`tests/fixtures/unwired-code/variants/`](../../tests/fixtures/unwired-code/variants/):
 
-- generated code (generated source roots, `@generated`/`DO NOT EDIT` headers) is never reported; references from it count as uses, with a flag;
+- generated code (generated source roots, `@generated`/`DO NOT EDIT` headers) is never reported; references from it count as uses, except to a class without supertypes, which only code that names it can use (a generated codec or row mapper names every class it is for);
 - `@VisibleForTesting` declarations are not reported as test-only;
 - test-support modules (named `*-tests`, `testing`, `test-utils`, … or used only by other modules' tests) are test code;
 - `@Suppress("unused")` with a reason, and `kotachi-ignore` with a reason, silence it.

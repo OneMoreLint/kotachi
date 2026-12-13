@@ -1,0 +1,17 @@
+A nullable extension receiver that every call gives a non-null value is the same overwide contract.
+
+--- src/main/kotlin/demo/Greeting.kt
+class Formatter {
++++
+internal fun Int?.percentOf(total: Int): Int = if (this == null || total <= 0) 0 else this * 100 / total
+
+// A safe call never passes null to the receiver either.
+internal fun String?.tagged(): String = "#" + this.orEmpty()
+
+class Formatter {
+--- src/main/kotlin/demo/Main.kt
+    println(Caller.call())
++++
+    println(Caller.call())
+    println(3.percentOf(10))
+    println(args.firstOrNull()?.tagged())

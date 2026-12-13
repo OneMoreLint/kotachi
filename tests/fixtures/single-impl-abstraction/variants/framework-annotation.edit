@@ -6,6 +6,9 @@ A framework-annotated interface may be implemented by the framework at run time.
 package demo
 
 annotation class Remote
+
+/** Stands in for the framework, which finds the interfaces to implement by the annotation. */
+fun isRemote(type: Class<*>): Boolean = type.isAnnotationPresent(Remote::class.java)
 --- src/main/kotlin/demo/Services.kt
 // Reported: one implementation, no test double.
 interface UserRepository {

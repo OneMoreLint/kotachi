@@ -1,0 +1,25 @@
+Through an interface with two production implementations the call is not followed: which one runs is the caller's choice.
+
+--- src/main/kotlin/demo/Service.kt
+    suspend fun loadConfig(): String = parseConfig()
++++
+    private val store: Store = if (root.isDirectory) FileStore(root) else MemoryStore()
+
+    suspend fun loadConfig(): String = store.load()
+--- src/main/kotlin/demo/Store.kt
++++
+package demo
+
+import java.io.File
+
+interface Store {
+    fun load(): String
+}
+
+class FileStore(private val root: File) : Store {
+    override fun load(): String = File(root, "config.txt").readText()
+}
+
+class MemoryStore : Store {
+    override fun load(): String = "stored"
+}

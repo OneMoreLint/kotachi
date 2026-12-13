@@ -1,0 +1,12 @@
+`@Serializable` asks for a serializer; it does not use the class. A class with no supertype is used only
+by code that names it.
+
+--- app/src/main/kotlin/demo/app/Main.kt
+@Serializable
+data class Event(val id: Int, val name: String)
++++
+@Serializable
+data class Event(val id: Int, val name: String)
+
+@Serializable
+data class Unsent(val id: Int)

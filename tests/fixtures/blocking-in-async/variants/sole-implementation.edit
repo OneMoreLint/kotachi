@@ -1,0 +1,28 @@
+A call through an interface runs its only production implementation, which blocks.
+
+--- src/main/kotlin/demo/Service.kt
+    // Offloaded: fine.
++++
+    private val store: Store = FileStore(root)
+
+    suspend fun loadStored(): String = store.load()
+
+    // Offloaded: fine.
+--- src/main/kotlin/demo/Store.kt
++++
+package demo
+
+import java.io.File
+
+interface Store {
+    fun load(): String
+}
+
+class FileStore(private val root: File) : Store {
+    override fun load(): String = File(root, "store.txt").readText()
+}
+--- src/main/kotlin/demo/Main.kt
+    service.pause()
++++
+    service.pause()
+    println(service.loadStored())

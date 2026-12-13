@@ -91,7 +91,8 @@ internal class DeclarationPass(private val walker: FileWalker, private val direc
             modality = symbol.modality.name.lowercase(),
             flags = flags(element, symbol),
             annotations = annotations(element, symbol),
-            params = valueParamsOf(symbol),
+            params = valueParamsOf(soleConstructor(element) ?: symbol),
+            receiver = receiverOf(element, symbol),
             returnType = (symbol as? KaCallableSymbol)?.returnType?.let { with(walker) { render(it) } },
             suppressedBy = directives.effectiveSuppressions(element),
         )
@@ -124,6 +125,12 @@ internal class DeclarationPass(private val walker: FileWalker, private val direc
 
             else -> null
         }
+
+    private fun KaSession.receiverOf(element: KtDeclaration, symbol: KaDeclarationSymbol): Param? {
+        val reference = (element as? KtNamedFunction)?.receiverTypeReference ?: return null
+        val type = (symbol as? KaCallableSymbol)?.receiverParameter?.returnType ?: return null
+        return Param("this", with(walker) { render(type) }, type.isMarkedNullable, false, false, walker.pos(reference))
+    }
 
     private fun KaSession.valueParamsOf(symbol: KaDeclarationSymbol): List<Param> =
         (symbol as? KaFunctionSymbol)?.valueParameters.orEmpty().mapNotNull { parameter ->
@@ -276,6 +283,10 @@ internal class DeclarationPass(private val walker: FileWalker, private val direc
         return function.parent is KtFile || (owner is KtObjectDeclaration && jvmStatic)
     }
 }
+
+/** The primary constructor of a class that has no secondary one: every construction calls it. */
+private fun KaSession.soleConstructor(element: KtDeclaration): KaDeclarationSymbol? =
+    (element as? KtClass)?.takeIf { it.secondaryConstructors.isEmpty() }?.primaryConstructor?.symbol
 
 private fun KaSession.classKind(element: KtClassOrObject): DeclKind =
     when ((element.symbol as KaClassSymbol).classKind) {

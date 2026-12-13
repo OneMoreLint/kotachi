@@ -1,0 +1,1 @@
++ error[write-only-state]: `Tracker.count` is assigned but never read

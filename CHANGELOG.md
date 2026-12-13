@@ -11,8 +11,29 @@ All notable changes to `kotachi` are documented here. The format follows
 - The Gradle plugin works with isolated projects, and says so on the Plugin Portal: each project's model
   task reads only that project, and kotachi joins the projects' models itself. The plugin now needs
   Gradle 8.8 or newer; the command-line tool still runs any Gradle build.
+- `overwide-contract` also checks a nullable extension receiver and the constructor parameters of a
+  final class with one constructor, and treats a parameter passed on unchanged from another overwide one
+  as non-null, so the function that holds the dead null handling is reported with its wrappers
+  ([#6](https://github.com/OneMoreLint/kotachi/issues/6), [#7](https://github.com/OneMoreLint/kotachi/issues/7), [#8](https://github.com/OneMoreLint/kotachi/issues/8)).
+- `blocking-in-async` follows a call to an interface or abstract member into its implementation when
+  production has exactly one, and knows Bukkit's `YamlConfiguration` file reads and writes ([#3](https://github.com/OneMoreLint/kotachi/issues/3), [#4](https://github.com/OneMoreLint/kotachi/issues/4)).
+- `inert-config-field` checks Kora configuration interfaces (`@ConfigSource`, `@ConfigMapper`) ([#9](https://github.com/OneMoreLint/kotachi/issues/9)).
+- `unwired-code` reports an unread constructor property of a plain class like a body property, where no
+  data-class machinery, framework or reflective serializer can read it ([#16](https://github.com/OneMoreLint/kotachi/issues/16)).
 
 ### Fixed
+
+- `blocking-in-async` reads the dispatcher a call moves to from its value, followed through `val`s, not
+  from its name: `Dispatchers.Default` no longer counts as an offload under any name, and a dedicated
+  pool (`executor.asCoroutineDispatcher()`) does under any name ([#5](https://github.com/OneMoreLint/kotachi/issues/5), [#17](https://github.com/OneMoreLint/kotachi/issues/17)).
+- `unwired-code` no longer keeps a class alive for a framework annotation on one of its members when
+  nothing creates or registers the class, for a codec annotation (`@Serializable`, `@Json`) or a generated
+  codec when nothing else names it, for an annotation the project declares that nothing reads, or for
+  names in Java comments and protocol buffer stubs ([#11](https://github.com/OneMoreLint/kotachi/issues/11), [#12](https://github.com/OneMoreLint/kotachi/issues/12), [#13](https://github.com/OneMoreLint/kotachi/issues/13), [#14](https://github.com/OneMoreLint/kotachi/issues/14)).
+- `write-only-state` reports an increment that ends a lambda whose result is thrown away
+  (`synchronized(lock) { hits++ }`), and in a class with a dependency injector's annotation
+  (`@Component`) or an annotation the project declares that nothing reads ([#10](https://github.com/OneMoreLint/kotachi/issues/10), [#14](https://github.com/OneMoreLint/kotachi/issues/14), [#15](https://github.com/OneMoreLint/kotachi/issues/15)).
+- `long-file` no longer counts KDoc lines as code ([#18](https://github.com/OneMoreLint/kotachi/issues/18)).
 
 - `time-in-test` also reports a clock reading nested in another call inside the assertion
   (`assertThat(Duration.ofNanos(System.nanoTime() - start))`, `assertTrue(expires.isAfter(Instant.now()))`)

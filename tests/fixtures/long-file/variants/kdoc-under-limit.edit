@@ -1,0 +1,10 @@
+KDoc lines are comments too: a file within the limit stays there however much KDoc it has.
+
+--- src/main/kotlin/demo/Constants.kt
+val v800 = 800
+val v801 = 801
++++
+/**
+ * The last two constants are gone, and this KDoc
+ * is longer than they were: it is still not code.
+ */

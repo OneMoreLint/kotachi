@@ -6,6 +6,9 @@
 package jakarta.annotation
 
 annotation class PostConstruct
+
+// kotachi-ignore[unwired-code]: stands in for the container, which finds what to call by the annotation
+fun postConstructs(type: Class<*>) = type.methods.filter { it.isAnnotationPresent(PostConstruct::class.java) }
 --- core/src/main/kotlin/demo/core/Handlers.kt
 fun over(value: String): String = value + "!"
 +++
