@@ -30,6 +30,9 @@ Agent instructions for `kotachi`. See `README.md` for the rule catalog.
 - **One model task:** the Gradle plugin (`gradle-plugin/`) applies the CLI's own
   `kotachi-model.init.gradle`, so a build gives the same findings either way; change the model there
   only. The plugin is compiled for Kotlin 2.2 against Gradle's own stdlib and tested on Gradle 8.14.
+  The model task supports the configuration cache: `modelSpec` reads the project while the build is
+  configured, `writeModel` only resolves what it captured. A change there must leave every corpus
+  build's model JSON byte-identical, with and without `--configuration-cache`.
 
 ## Code style
 

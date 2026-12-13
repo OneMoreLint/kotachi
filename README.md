@@ -61,7 +61,40 @@ read so that Kotlin code using them resolves. Android builds need the Android SD
 they do for Gradle itself. In an Android module kotachi analyzes one variant, the first debug one by name.
 The other flavors and build types are scanned for names, so code only they use is not reported.
 
-### 1. Install
+### Gradle plugin (recommended)
+
+Apply the plugin in `settings.gradle.kts`; nothing else needs installing:
+
+```kotlin
+plugins {
+    id("io.github.onemorelint.kotachi") version "0.3.1"
+}
+```
+
+```bash
+./gradlew kotachiCheck                                   # lint the whole build
+./gradlew check                                          # every `check` task runs kotachiCheck too
+./gradlew kotachiCheck --only=unwired-code,blocking-in-async  # run specific rules
+./gradlew kotachiCheck --ignore=overwide-contract        # skip rules
+./gradlew kotachiCheck --exclude=:legacy,:samples        # leave Gradle projects out
+./gradlew kotachiCheck --rule-profile=slop               # only the most precise rules
+./gradlew kotachiCheck --format=sarif --output=build/kotachi.sarif  # GitHub code scanning
+./gradlew kotachiCheck --write-baseline=kotachi-baseline.json       # adopt on an existing codebase
+./gradlew kotachiCheck --baseline=kotachi-baseline.json             # then report only new findings
+```
+
+`kotachiCheck` fails the build when kotachi reports findings, and when a module does not compile: kotachi
+prints the compiler's errors and never reports from a partial program. The options are the CLI's; Gradle
+keeps `--profile` for itself, hence `--rule-profile`. `kotachi.toml` configures the plugin as it does the CLI.
+
+The plugin's version is the kotachi release it runs
+([latest](https://plugins.gradle.org/plugin/io.github.onemorelint.kotachi)). It downloads that release into
+the Gradle user home once and checks its SHA-256. It is tested on Gradle 8.14 and 9.9 with Gradle running on
+JDK 17 or newer, and works with the configuration cache. A build with isolated projects on needs
+`-Dorg.gradle.isolated-projects=false`, since the model tasks read other projects.
+
+<details>
+<summary><strong>Command-line tool (Homebrew, install script, archive, source)</strong></summary>
 
 ```bash
 # Homebrew (macOS, Linux)
@@ -71,35 +104,9 @@ brew install OneMoreLint/tap/kotachi
 curl -LsSf https://github.com/OneMoreLint/kotachi/releases/latest/download/install.sh | sh
 ```
 
-Or apply the Gradle plugin, and nothing else needs installing:
-
-```kotlin
-// settings.gradle.kts
-plugins {
-    id("io.github.onemorelint.kotachi") version "0.3.0"
-}
-```
-
-```bash
-./gradlew kotachiCheck                       # lint the whole build; every `check` task runs it too
-./gradlew kotachiCheck --only=unwired-code   # the CLI's options, with --rule-profile for --profile
-./gradlew kotachiCheck --format=sarif --output=build/kotachi.sarif
-```
-
-The plugin's version is the kotachi release it runs
-([latest](https://plugins.gradle.org/plugin/io.github.onemorelint.kotachi)). It downloads that release
-into the Gradle user home once and checks its SHA-256; `kotachi.toml` configures it as it does the CLI.
-Gradle keeps `--profile` for itself, hence `--rule-profile`. It is tested on Gradle 8.14 and 9.9, with
-Gradle running on JDK 17 or newer. The model tasks inspect other projects, so Gradle turns the
-configuration cache off for that run, and a build with isolated projects on needs
-`-Dorg.gradle.isolated-projects=false`.
-
 The installer verifies `SHA256SUMS.txt` and follows `/releases/latest` without calling the GitHub API. Pin a
 version with `KOTACHI_VERSION=0.1.0` (no leading `v`), or override the default paths with
 `KOTACHI_INSTALL_DIR` (`~/.local/share/kotachi`) and `KOTACHI_BIN_DIR` (`~/.local/bin`).
-
-<details>
-<summary><strong>Other install methods (archive, Windows, source)</strong></summary>
 
 **Archive:** download `kotachi-<version>.tar.gz` (or `.zip` on Windows) from
 [GitHub Releases](https://github.com/OneMoreLint/kotachi/releases), unpack it, and put `bin/` on your
@@ -116,10 +123,6 @@ cd kotachi
 ./gradlew :cli:installDist
 cli/build/install/kotachi/bin/kotachi --version
 ```
-
-</details>
-
-### 2. Common commands
 
 Point `kotachi` at a Gradle build root (defaults to `.`):
 
@@ -139,6 +142,8 @@ kotachi check . --baseline kotachi-baseline.json       # then report only new fi
 `kotachi` exits with **`0`** when clean, **`1`** when it reports findings, and **`2`** when the tool or
 the build fails, ready for CI and agent loops. If a module does not compile, kotachi prints the compiler's
 errors and exits 2: it never reports from a partial program.
+
+</details>
 
 ---
 

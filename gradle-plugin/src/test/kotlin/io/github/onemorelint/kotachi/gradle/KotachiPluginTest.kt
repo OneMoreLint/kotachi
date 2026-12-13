@@ -46,6 +46,26 @@ class KotachiPluginTest {
         assertTrue("kotachi found problems; see the report above" in result.output, result.output)
     }
 
+    /** The second run reuses the entry the first stored, and still reports. */
+    @ParameterizedTest
+    @ValueSource(strings = ["", "8.14.9"])
+    fun `kotachiCheck works with the configuration cache`(gradleVersion: String) {
+        copyFixture()
+        val runner = runner("kotachiCheck", "--only=unwired-code", "--configuration-cache")
+        if (gradleVersion.isNotEmpty()) {
+            runner.withGradleVersion(gradleVersion)
+            val javaHome = System.getProperty("kotachi.gradle8JavaHome")
+            build.resolve("gradle.properties").writeText("org.gradle.java.home=$javaHome\n")
+        }
+
+        val first = runner.buildAndFail()
+        val second = runner.buildAndFail()
+
+        assertTrue("Configuration cache entry stored" in first.output, first.output)
+        assertTrue("Configuration cache entry reused" in second.output, second.output)
+        assertTrue(FIXTURE.resolve("expected.txt").readText() in second.output, second.output)
+    }
+
     @Test
     fun `--output writes the report to a file`() {
         copyFixture()

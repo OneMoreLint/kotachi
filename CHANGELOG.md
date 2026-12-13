@@ -6,6 +6,18 @@ All notable changes to `kotachi` are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The Gradle plugin works with the configuration cache, and says so on the Plugin Portal: the model
+  tasks capture what they read from the build while it is configured and no longer touch projects
+  when they run. The first build with the plugin no longer invalidates the cache entry it stores.
+- The README leads with the Gradle plugin; the command-line tool's install moved under a fold.
+
+### Fixed
+
+- The model init script no longer calls `DomainObjectCollection.findAll(Closure)`, which Gradle 10
+  removes.
+
 ## [0.3.0] - 2026-12-13
 
 ### Added

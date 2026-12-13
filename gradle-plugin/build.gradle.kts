@@ -1,3 +1,4 @@
+import org.gradle.plugin.compatibility.compatibility
 import org.jetbrains.kotlin.gradle.dsl.KotlinVersion
 
 // Gradle loads the plugin next to its own Kotlin stdlib (2.0 in Gradle 8.14), so the plugin is
@@ -29,6 +30,9 @@ gradlePlugin {
             description = "Deterministic whole-program Kotlin linter against AI slop: dead code, overwide " +
                 "contracts, blocking calls in coroutines. Adds kotachiCheck to every check."
             tags.set(listOf("kotlin", "android", "linter", "static-analysis", "code-quality", "ai-slop"))
+            compatibility {
+                features { configurationCache = true }
+            }
         }
     }
 }
