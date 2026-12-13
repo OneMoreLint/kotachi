@@ -11,4 +11,5 @@ dependencyResolutionManagement {
     repositories { mavenCentral() }
 }
 
-include(":semantic", ":cli", ":detekt-rules")
+include(":semantic", ":cli", ":detekt-rules", ":kotachi-gradle-plugin")
+project(":kotachi-gradle-plugin").projectDir = file("gradle-plugin")

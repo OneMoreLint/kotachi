@@ -59,6 +59,8 @@ data class Options(
     val color: String = "auto",
     val baseline: Path? = null,
     val writeBaseline: Path? = null,
+    /** A model directory the Gradle plugin wrote; kotachi then runs no Gradle itself. */
+    val model: Path? = null,
 )
 
 fun check(options: Options, out: PrintStream): Int {
@@ -72,7 +74,7 @@ fun check(options: Options, out: PrintStream): Int {
     val selected = selectRules(options, config)
     val accepted = options.baseline?.let { Baseline.read(it) }.orEmpty()
     val exclude = options.exclude ?: config.exclude.orEmpty()
-    val loaded = GradleModelLoader(root, progress).load(exclude)
+    val loaded = GradleModelLoader(root, progress).load(exclude, options.model)
     requireJdk()
     for (unit in loaded.testSupport) {
         System.err.println(

@@ -79,7 +79,12 @@ private val json = Json { ignoreUnknownKeys = false }
  * `build/`, as any `./gradlew` command would.
  */
 class GradleModelLoader(private val buildRoot: Path, private val progress: Progress) {
-    fun load(exclude: List<String>): LoadedModel {
+    /** Loads the model; with [written], the one the Gradle plugin's `kotachiModel` tasks already wrote. */
+    fun load(exclude: List<String>, written: Path? = null): LoadedModel {
+        if (written != null) {
+            return read(written, exclude)
+        }
+
         val runner = gradleCommand()
         val work = Files.createTempDirectory("kotachi-")
         try {
@@ -110,19 +115,23 @@ class GradleModelLoader(private val buildRoot: Path, private val progress: Progr
                 throw ToolError("Gradle could not load the build model (exit code ${result.exitCode}):\n$tail")
             }
 
-            @Suppress("ForbiddenMethodCall") // sorted before anyone sees the order
-            val files = if (modelDir.exists()) modelDir.listDirectoryEntries("*.json").sorted() else emptyList()
-            if (files.isEmpty()) {
-                throw ToolError(
-                    "Gradle ran but wrote no build model; is ${buildRoot.toAbsolutePath()} a Gradle build root?",
-                )
-            }
-
-            val projects = files.map { json.decodeFromString<RawProject>(it.readText()) }
-            return toModel(projects, exclude)
+            return read(modelDir, exclude)
         } finally {
             work.toFile().deleteRecursively()
         }
+    }
+
+    private fun read(modelDir: Path, exclude: List<String>): LoadedModel {
+        @Suppress("ForbiddenMethodCall") // sorted before anyone sees the order
+        val files = if (modelDir.exists()) modelDir.listDirectoryEntries("*.json").sorted() else emptyList()
+        if (files.isEmpty()) {
+            throw ToolError(
+                "no build model in $modelDir; is ${buildRoot.toAbsolutePath()} a Gradle build root?",
+            )
+        }
+
+        val projects = files.map { json.decodeFromString<RawProject>(it.readText()) }
+        return toModel(projects, exclude)
     }
 
     private fun toModel(projects: List<RawProject>, exclude: List<String>): LoadedModel {

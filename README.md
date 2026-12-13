@@ -8,6 +8,7 @@
 
 <p align="center">
   <a href="https://github.com/OneMoreLint/kotachi/releases/latest"><img src="https://img.shields.io/github/v/release/OneMoreLint/kotachi" alt="Latest release"></a>
+  <a href="https://plugins.gradle.org/plugin/io.github.onemorelint.kotachi"><img src="https://img.shields.io/gradle-plugin-portal/v/io.github.onemorelint.kotachi" alt="Gradle plugin"></a>
   <a href="https://github.com/OneMoreLint/kotachi/actions/workflows/ci.yml"><img src="https://github.com/OneMoreLint/kotachi/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="#install--usage"><img src="https://img.shields.io/badge/Kotlin%202.2%2B-JDK%2017%2B-2f81f7" alt="Kotlin 2.2 or newer, JDK 17 or newer"></a>
   <a href="#using-with-coding-agents"><img src="https://img.shields.io/badge/agent%20plugin-Claude%20Code%20%7C%20Codex%20%7C%20Antigravity-8a63d2" alt="Agent plugin for Claude Code, Codex and Antigravity"></a>
@@ -69,6 +70,29 @@ brew install OneMoreLint/tap/kotachi
 # Any POSIX system with curl and a JDK 17+
 curl -LsSf https://github.com/OneMoreLint/kotachi/releases/latest/download/install.sh | sh
 ```
+
+Or apply the Gradle plugin, and nothing else needs installing:
+
+```kotlin
+// settings.gradle.kts
+plugins {
+    id("io.github.onemorelint.kotachi") version "0.3.0"
+}
+```
+
+```bash
+./gradlew kotachiCheck                       # lint the whole build; every `check` task runs it too
+./gradlew kotachiCheck --only=unwired-code   # the CLI's options, with --rule-profile for --profile
+./gradlew kotachiCheck --format=sarif --output=build/kotachi.sarif
+```
+
+The plugin's version is the kotachi release it runs
+([latest](https://plugins.gradle.org/plugin/io.github.onemorelint.kotachi)). It downloads that release
+into the Gradle user home once and checks its SHA-256; `kotachi.toml` configures it as it does the CLI.
+Gradle keeps `--profile` for itself, hence `--rule-profile`. It is tested on Gradle 8.14 and 9.9, with
+Gradle running on JDK 17 or newer. The model tasks inspect other projects, so Gradle turns the
+configuration cache off for that run, and a build with isolated projects on needs
+`-Dorg.gradle.isolated-projects=false`.
 
 The installer verifies `SHA256SUMS.txt` and follows `/releases/latest` without calling the GitHub API. Pin a
 version with `KOTACHI_VERSION=0.1.0` (no leading `v`), or override the default paths with

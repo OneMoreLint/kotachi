@@ -27,6 +27,9 @@ Agent instructions for `kotachi`. See `README.md` for the rule catalog.
   errors. Never report from what was analyzed so far.
 - **Leave the analyzed project alone:** kotachi passes its Gradle init script on the command line
   and writes nothing into the project. Child processes get an explicit environment.
+- **One model task:** the Gradle plugin (`gradle-plugin/`) applies the CLI's own
+  `kotachi-model.init.gradle`, so a build gives the same findings either way; change the model there
+  only. The plugin is compiled for Kotlin 2.2 against Gradle's own stdlib and tested on Gradle 8.14.
 
 ## Code style
 
@@ -49,7 +52,7 @@ On top of it:
 Before finishing a change:
 
 ```bash
-ktlint "semantic/src/**/*.kt" "cli/src/**/*.kt" "detekt-rules/src/**/*.kt" "build-logic/src/**/*.kts" "*.kts" "*/*.kts"   # ktlint 2.0.0, as pinned in ci.yml
+ktlint "semantic/src/**/*.kt" "cli/src/**/*.kt" "detekt-rules/src/**/*.kt" "gradle-plugin/src/**/*.kt" "build-logic/src/**/*.kts" "*.kts" "*/*.kts"   # ktlint 2.0.0, as pinned in ci.yml
 ./gradlew build                                        # tests, allWarningsAsErrors, detekt with type resolution
 ./gradlew -q :cli:installDist && cli/build/install/kotachi/bin/kotachi check .   # dogfood: must print no findings
 ```

@@ -101,3 +101,9 @@ tasks.test {
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
     }
 }
+
+// The installed distribution, for the Gradle plugin's functional tests to run.
+val installation = configurations.consumable("installation") {
+    attributes.attribute(Category.CATEGORY_ATTRIBUTE, objects.named("kotachi-installation"))
+}
+artifacts.add(installation.name, tasks.installDist.map { it.destinationDir }) { builtBy(tasks.installDist) }

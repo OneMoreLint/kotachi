@@ -6,6 +6,13 @@ All notable changes to `kotachi` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Gradle plugin `io.github.onemorelint.kotachi`: apply it in `settings.gradle(.kts)` and run
+  `./gradlew kotachiCheck`, which every `check` task also runs. It runs the kotachi release of its own
+  version, downloaded once and checked by SHA-256, on the same build model as the CLI.
+- `kotachi check --model <dir>` reads a build model the plugin already wrote instead of running Gradle.
+
 ## [0.2.0] - 2026-12-13
 
 ### Added

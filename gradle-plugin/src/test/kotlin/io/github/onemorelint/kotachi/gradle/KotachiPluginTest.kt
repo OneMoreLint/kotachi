@@ -1,0 +1,111 @@
+package io.github.onemorelint.kotachi.gradle
+
+import org.gradle.testkit.runner.GradleRunner
+import org.gradle.testkit.runner.TaskOutcome
+import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
+import java.nio.file.Path
+import kotlin.io.path.ExperimentalPathApi
+import kotlin.io.path.copyToRecursively
+import kotlin.io.path.createDirectories
+import kotlin.io.path.deleteExisting
+import kotlin.io.path.listDirectoryEntries
+import kotlin.io.path.name
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/** Runs the plugin on the unwired-code fixture: its report must be the one the CLI gives. */
+@OptIn(ExperimentalPathApi::class)
+class KotachiPluginTest {
+    @TempDir
+    lateinit var build: Path
+
+    /** The Gradle that builds kotachi, and the last Gradle 8. */
+    @ParameterizedTest
+    @ValueSource(strings = ["", "8.14.9"])
+    fun `kotachiCheck reports what the CLI reports`(gradleVersion: String) {
+        copyFixture()
+        val script = build.resolve("build.gradle.kts")
+        script.writeText(script.readText() + NAMES_TASK_TYPE)
+        val runner = runner("kotachiCheck", "--only=unwired-code")
+        if (gradleVersion.isNotEmpty()) {
+            runner.withGradleVersion(gradleVersion)
+            // Gradle 8 runs on Java 24 at most, whatever JDK runs these tests.
+            val javaHome = System.getProperty("kotachi.gradle8JavaHome")
+            build.resolve("gradle.properties").writeText("org.gradle.java.home=$javaHome\n")
+        }
+
+        val result = runner.buildAndFail()
+
+        assertEquals(TaskOutcome.FAILED, result.task(":kotachiCheck")?.outcome, result.output)
+        assertTrue(FIXTURE.resolve("expected.txt").readText() in result.output, result.output)
+        assertTrue("kotachi found problems; see the report above" in result.output, result.output)
+    }
+
+    @Test
+    fun `--output writes the report to a file`() {
+        copyFixture()
+
+        val result = runner("kotachiCheck", "--only=unwired-code", "--format=json", "--output=build/kotachi.json")
+            .buildAndFail()
+
+        val report = build.resolve("build/kotachi.json").readText()
+        assertTrue(""""rule": "unwired-code"""" in report, report)
+        assertTrue(""""suppress": "// kotachi-ignore[unwired-code]: <reason>"""" in report, report)
+        assertTrue("kotachi found problems; see the report in" in result.output, result.output)
+    }
+
+    @Test
+    fun `every check task runs kotachiCheck`() {
+        copyFixture()
+
+        val output = runner("check", "--dry-run").build().output
+
+        assertTrue(":kotachiCheck SKIPPED" in output, output)
+        assertTrue(":core:kotachiModel SKIPPED" in output, output)
+    }
+
+    @Test
+    fun `a removed project leaves no model behind`() {
+        copyFixture()
+        runner("kotachiCheck", "--only=unwired-code").buildAndFail()
+        val settings = build.resolve("settings.gradle.kts")
+        settings.writeText(settings.readText().replace(""", ":tool"""", ""))
+
+        runner("kotachiCheck", "--only=unwired-code").buildAndFail()
+
+        val models = build.resolve("build/kotachi/model").listDirectoryEntries().map { it.name }.sorted()
+        assertEquals(listOf("_root.json", "app.json", "core.json"), models)
+    }
+
+    private fun runner(vararg args: String): GradleRunner = GradleRunner.create()
+        .withProjectDir(build.toFile())
+        .withPluginClasspath()
+        .withArguments(*args, "-Pkotachi.home=${System.getProperty("kotachi.home")}")
+
+    /** The fixture with the plugin applied in its settings. */
+    private fun copyFixture() {
+        build.createDirectories()
+        FIXTURE.copyToRecursively(build, followLinks = false, overwrite = true)
+        build.resolve("expected.txt").deleteExisting()
+        val settings = build.resolve("settings.gradle.kts")
+        settings.writeText(APPLY_PLUGIN + settings.readText())
+    }
+
+    private companion object {
+        const val APPLY_PLUGIN = """plugins { id("io.github.onemorelint.kotachi") }
+"""
+
+        // A build script that names the task type reads the plugin's Kotlin metadata.
+        const val NAMES_TASK_TYPE = """tasks.named<io.github.onemorelint.kotachi.gradle.KotachiCheck>("kotachiCheck") {
+    format.set("text")
+}
+"""
+
+        val FIXTURE: Path = Path.of(System.getProperty("kotachi.repoRoot"), "tests/fixtures/unwired-code/reported")
+    }
+}

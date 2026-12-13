@@ -1,17 +1,23 @@
-// Written by kotachi and passed with --init-script; never copied into the project.
+// Written by kotachi and passed with --init-script, or applied by the kotachi Gradle plugin;
+// never copied into the project.
 //
 // Registers a `kotachiModel` task in every project that writes the build model kotachi
 // analyzes (Kotlin compilations, their sources, classpath and compiler options) as JSON
-// into the directory given by -Pkotachi.modelDir. It changes no other task, compiles
+// into the directory given by kotachi.modelDir. It changes no other task, compiles
 // nothing itself, and only depends on the tasks that generate Kotlin sources.
 import groovy.json.JsonOutput
 import org.gradle.api.artifacts.component.ProjectComponentIdentifier
 
-def modelDir = gradle.startParameter.projectProperties.get('kotachi.modelDir')
-def kotachiVersion = gradle.startParameter.projectProperties.get('kotachi.version')
-if (modelDir == null) {
+// The CLI passes its settings as -P properties, the Gradle plugin as extra properties of `gradle`.
+def extra = gradle.extensions.extraProperties
+def setting = { String name -> extra.has(name) ? extra.get(name) : gradle.startParameter.projectProperties.get(name) }
+def modelDir = setting('kotachi.modelDir')
+def kotachiVersion = setting('kotachi.version')
+// A build that applies the plugin and is also run by the CLI gets the CLI's tasks, which come first.
+if (modelDir == null || extra.has('kotachi.modelRegistered')) {
     return
 }
+extra.set('kotachi.modelRegistered', true)
 
 // Gradle plugin id -> Kotlin compiler plugin id, for plugins whose options the Kotlin
 // Gradle plugin does not expose on the compile task.

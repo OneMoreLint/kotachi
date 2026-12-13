@@ -71,6 +71,7 @@ private class CheckCommand : CoreCliktCommand(name = "kotachi check") {
         .default("auto")
     private val baseline by option(metavar = "<file>", help = "hide findings recorded in a baseline file").path()
     private val writeBaseline by option(metavar = "<file>", help = "record the current findings and exit 0").path()
+    private val model by option(metavar = "<dir>", help = "read the build model the Gradle plugin wrote").path()
 
     init {
         versionOption(Version.current, names = setOf("-V", "--version")) { "kotachi $it" }
@@ -95,6 +96,7 @@ private class CheckCommand : CoreCliktCommand(name = "kotachi check") {
             color,
             baseline,
             writeBaseline,
+            model,
         )
     }
 }
