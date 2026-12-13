@@ -10,7 +10,10 @@ Unit tests that depend on the real clock:
 - they sleep for real (`Thread.sleep`, `TimeUnit.sleep`, or `delay` outside `runTest`'s
   virtual time) in a test function that asserts, or
 - they read the real clock (`System.nanoTime`, `currentTimeMillis`, `Instant.now()`,
-  `Clock.System.now()`, `measureTime*`, `markNow`) inside an assertion.
+  `Clock.System.now()`, `measureTime*`, `markNow`) inside an assertion, also when the reading is
+  nested in another call there (`assertThat(Duration.ofNanos(System.nanoTime() - start))`,
+  `assertTrue(expires.isAfter(Instant.now()))`) or passed along a fluent chain
+  (`assertThat(expires).isAfter(Instant.now().plus(ttl))`).
 
 Such tests are slow, and flaky on a loaded CI machine: the sleep is too short, or the
 measured duration too long.

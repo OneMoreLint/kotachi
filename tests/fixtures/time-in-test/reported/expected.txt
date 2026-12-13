@@ -1,31 +1,61 @@
 warning[time-in-test]: test code `CacheTest.blockingDelay` sleeps for real (`delay`) and then asserts
-  --> src/test/kotlin/demo/CacheTest.kt:40:9
+  --> src/test/kotlin/demo/CacheTest.kt:71:9
    |
-40 |         delay(10)
+71 |         delay(10)
    |         ^^^^^
-   = evidence: `kotlinx.coroutines.delay` at src/test/kotlin/demo/CacheTest.kt:40:9 waits on the wall clock, outside `runTest`'s virtual time
-   = evidence: assertions in `CacheTest.blockingDelay`: src/test/kotlin/demo/CacheTest.kt:41:9
+   = evidence: `kotlinx.coroutines.delay` at src/test/kotlin/demo/CacheTest.kt:71:9 waits on the wall clock, outside `runTest`'s virtual time
+   = evidence: assertions in `CacheTest.blockingDelay`: src/test/kotlin/demo/CacheTest.kt:72:9
    = fix: run the test in `runTest { }`, where `delay` skips ahead in virtual time
    = legit if: the test measures real timing on purpose; then move it to an integration-test source set or add `// kotachi-ignore[time-in-test]: <why>`
 
 warning[time-in-test]: test code `CacheTest.expires` sleeps for real (`Thread.sleep`) and then asserts
-  --> src/test/kotlin/demo/CacheTest.kt:25:16
+  --> src/test/kotlin/demo/CacheTest.kt:28:16
    |
-25 |         Thread.sleep(50)
+28 |         Thread.sleep(50)
    |                ^^^^^
-   = evidence: `java.lang.Thread.sleep` at src/test/kotlin/demo/CacheTest.kt:25:16 waits on the wall clock
-   = evidence: assertions in `CacheTest.expires`: src/test/kotlin/demo/CacheTest.kt:26:9
+   = evidence: `java.lang.Thread.sleep` at src/test/kotlin/demo/CacheTest.kt:28:16 waits on the wall clock
+   = evidence: assertions in `CacheTest.expires`: src/test/kotlin/demo/CacheTest.kt:29:9
    = fix: wait for the condition itself (a latch, `join()`, a polling helper with a timeout), or move the code under test to virtual time
    = legit if: the test measures real timing on purpose; then move it to an integration-test source set or add `// kotachi-ignore[time-in-test]: <why>`
 
 warning[time-in-test]: test code `CacheTest.putIsFast` asserts on the real clock (`System.nanoTime`)
-  --> src/test/kotlin/demo/CacheTest.kt:34:27
+  --> src/test/kotlin/demo/CacheTest.kt:37:27
    |
-34 |         assertTrue(System.nanoTime() - start < 50_000_000)
+37 |         assertTrue(System.nanoTime() - start < 50_000_000)
    |                           ^^^^^^^^
-   = evidence: `java.lang.System.nanoTime` at src/test/kotlin/demo/CacheTest.kt:34:27 is read inside the assertion `assertTrue`
+   = evidence: `java.lang.System.nanoTime` at src/test/kotlin/demo/CacheTest.kt:37:27 is read inside the assertion `assertTrue`
    = evidence: the reading depends on when and how fast the test runs
    = fix: inject a `Clock` or `TimeSource` into the code under test and use a fixed or test one (`TestTimeSource`, `Clock.fixed`)
    = legit if: the test checks real elapsed time on purpose; then move it to a performance suite or add `// kotachi-ignore[time-in-test]: <why>`
 
-3 findings in 1 file
+warning[time-in-test]: test code `CacheTest.putIsFastInSeconds` asserts on the real clock (`System.nanoTime`)
+  --> src/test/kotlin/demo/CacheTest.kt:45:44
+   |
+45 |         assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(1))
+   |                                            ^^^^^^^^
+   = evidence: `java.lang.System.nanoTime` at src/test/kotlin/demo/CacheTest.kt:45:44 is read inside the assertion `assertThat`
+   = evidence: the reading depends on when and how fast the test runs
+   = fix: inject a `Clock` or `TimeSource` into the code under test and use a fixed or test one (`TestTimeSource`, `Clock.fixed`)
+   = legit if: the test checks real elapsed time on purpose; then move it to a performance suite or add `// kotachi-ignore[time-in-test]: <why>`
+
+warning[time-in-test]: test code `CacheTest.storedBeforeNow` asserts on the real clock (`Instant.now`)
+  --> src/test/kotlin/demo/CacheTest.kt:52:44
+   |
+52 |         assertTrue(stored.isBefore(Instant.now()))
+   |                                            ^^^
+   = evidence: `java.time.Instant.now` at src/test/kotlin/demo/CacheTest.kt:52:44 is read inside the assertion `assertTrue`
+   = evidence: the reading depends on when and how fast the test runs
+   = fix: inject a `Clock` or `TimeSource` into the code under test and use a fixed or test one (`TestTimeSource`, `Clock.fixed`)
+   = legit if: the test checks real elapsed time on purpose; then move it to a performance suite or add `// kotachi-ignore[time-in-test]: <why>`
+
+warning[time-in-test]: test code `CacheTest.storedLongAgo` asserts on the real clock (`Instant.now`)
+  --> src/test/kotlin/demo/CacheTest.kt:59:45
+   |
+59 |         assertThat(stored).isBefore(Instant.now().minus(Duration.ofDays(1)))
+   |                                             ^^^
+   = evidence: `java.time.Instant.now` at src/test/kotlin/demo/CacheTest.kt:59:45 is read inside the assertion `assertThat`
+   = evidence: the reading depends on when and how fast the test runs
+   = fix: inject a `Clock` or `TimeSource` into the code under test and use a fixed or test one (`TestTimeSource`, `Clock.fixed`)
+   = legit if: the test checks real elapsed time on purpose; then move it to a performance suite or add `// kotachi-ignore[time-in-test]: <why>`
+
+6 findings in 1 file

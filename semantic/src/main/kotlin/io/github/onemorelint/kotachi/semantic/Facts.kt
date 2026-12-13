@@ -6,7 +6,7 @@ import kotlinx.serialization.Serializable
  * Bumped on every change to the shape or meaning of [ProgramFacts]. Facts with another
  * version are never read: they come from another kotachi and are treated as absent.
  */
-const val FACTS_FORMAT_VERSION = 9
+const val FACTS_FORMAT_VERSION = 10
 
 /**
  * Everything the rules know about a program, extracted in one run from one build model.
@@ -167,6 +167,12 @@ data class Ref(
      * argument it is (`mockk<Service>()`).
      */
     val argOf: String? = null,
+    /**
+     * For calls: every call the result flows into within its statement, innermost first, through arguments,
+     * operators, nested calls and receivers, and the calls a fluent chain is built from: `[plus, isAfter,
+     * assertThat]` for `Instant.now` in `assertThat(x).isAfter(Instant.now().plus(ttl))`.
+     */
+    val flowsInto: List<String> = emptyList(),
 ) : Comparable<Ref> {
     override fun compareTo(other: Ref): Int =
         compareValuesBy(this, other, { it.pos }, { it.to }, { it.kind }, { it.from.orEmpty() }, {

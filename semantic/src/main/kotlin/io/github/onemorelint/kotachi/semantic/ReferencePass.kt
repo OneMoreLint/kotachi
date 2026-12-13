@@ -54,12 +54,9 @@ import org.jetbrains.kotlin.psi.KtSecondaryConstructor
 import org.jetbrains.kotlin.psi.KtSimpleNameExpression
 import org.jetbrains.kotlin.psi.KtStringTemplateExpression
 import org.jetbrains.kotlin.psi.KtSuperTypeList
-import org.jetbrains.kotlin.psi.KtTypeArgumentList
 import org.jetbrains.kotlin.psi.KtTypeReference
 import org.jetbrains.kotlin.psi.KtUnaryExpression
 import org.jetbrains.kotlin.psi.KtUserType
-import org.jetbrains.kotlin.psi.KtValueArgument
-import org.jetbrains.kotlin.psi.KtValueArgumentList
 import org.jetbrains.kotlin.psi.KtValueArgumentName
 import org.jetbrains.kotlin.psi.KtWhileExpressionBase
 import org.jetbrains.kotlin.psi.psiUtil.getStrictParentOfType
@@ -69,6 +66,8 @@ private class FileScope(val unit: UnitModel, val generatedFile: Boolean)
 
 /** Second pass over every Kotlin file: resolves references and declaration relations. */
 internal class ReferencePass(private val walker: FileWalker, private val frameBuilder: FrameBuilder) {
+    private val argumentFlow = ArgumentFlow(walker, frameBuilder)
+
     fun KaSession.references(file: KtFile) {
         val unit = walker.unitById.getValue(walker.unitOfFile.getValue(file))
         val scope = FileScope(unit, walker.fileFacts.getValue(walker.relPath(file)).isGenerated)
@@ -194,8 +193,8 @@ internal class ReferencePass(private val walker: FileWalker, private val frameBu
         val flags = referenceFlags(element, scope.unit, scope.generatedFile || viaGenerated, kind)
         val args = if (kind == RefKind.CALL && !target.startsWith("ext|")) arguments(element, symbol) else emptyList()
         val frames = if (kind == RefKind.IMPORT) emptyList() else with(frameBuilder) { frames(element) }
-        val argOf = if (kind == RefKind.IMPORT) null else argumentOf(element)
-        walker.refs += Ref(from, target, kind, walker.pos(element), flags, args, frames, argOf)
+        val (argOf, flowsInto) = with(argumentFlow) { flowOf(element, kind) }
+        walker.refs += Ref(from, target, kind, walker.pos(element), flags, args, frames, argOf, flowsInto)
     }
 
     private fun KaSession.referenceFlags(
@@ -228,44 +227,6 @@ internal class ReferencePass(private val walker: FileWalker, private val frameBu
         }
 
         return flags.toList()
-    }
-
-    /**
-     * The function whose argument contains [element], within the same declaration: the call
-     * the value flows into directly, as in `assertTrue(System.nanoTime() - start < 100)` or
-     * `elapsed shouldBeLessThan 100`.
-     */
-    private fun KaSession.argumentOf(element: KtElement): String? {
-        var child: PsiElement = element
-        var p: PsiElement? = element.parent
-        while (p != null && p !is KtFile) {
-            if (p is KtDeclaration && p !is KtFunctionLiteral) {
-                return null
-            }
-
-            val call: KtElement? = when {
-                p is KtValueArgument && child == p.getArgumentExpression() ->
-                    (p.parent as? KtValueArgumentList)?.parent as? KtCallElement ?: p.parent as? KtCallElement
-
-                p is KtBinaryExpression ->
-                    p.operationReference.takeIf { child != it && p.operationToken == KtTokens.IDENTIFIER }
-
-                p is KtTypeArgumentList -> p.parent as? KtCallElement
-
-                else -> null
-            }
-
-            if (call != null) {
-                return walker.argumentCallCache
-                    .getOrPut(call) { with(frameBuilder) { calleeKey(call) }.orEmpty() }
-                    .ifEmpty { null }
-            }
-
-            child = p
-            p = p.parent
-        }
-
-        return null
     }
 
     private fun KaSession.arguments(element: KtElement, symbol: KaSymbol): List<Arg> {

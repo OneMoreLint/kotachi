@@ -95,7 +95,7 @@ object TimeInTest : Rule {
             for (call in calls) {
                 val what = when {
                     isRealSleep(program, call, decl) -> "sleep"
-                    call.to in CLOCKS && "with-args" !in call.flags && call.argOf?.let(::isAssertion) == true -> "clock"
+                    call.to in CLOCKS && "with-args" !in call.flags && assertionAround(call) != null -> "clock"
                     else -> continue
                 }
                 val ordinal = seen.getOrDefault("$what|${call.to}", 0) + 1
@@ -110,6 +110,14 @@ object TimeInTest : Rule {
     /** A sleep the test itself waits on, in real time, outside a polling loop. */
     private fun isRealSleep(program: Program, call: Ref, decl: Decl): Boolean =
         call.to in SLEEPS && "polling" !in call.flags && onTestPath(program, call) && realTime(call, decl)
+
+    /**
+     * The assertion a clock reading flows into: as its argument, nested in another call there
+     * (`assertThat(Duration.ofNanos(System.nanoTime() - start))`), or along a fluent chain
+     * (`assertThat(expires).isAfter(Instant.now())`).
+     */
+    private fun assertionAround(call: Ref): String? =
+        call.argOf?.takeIf(::isAssertion) ?: call.flowsInto.firstOrNull(::isAssertion)
 
     /** Assertion functions of kotlin.test, JUnit, AssertJ, Hamcrest, Truth, Kotest, Strikt and MockK. */
     private fun isAssertion(key: String): Boolean {
@@ -187,13 +195,14 @@ object TimeInTest : Rule {
                     "then move it to an integration-test source set or add `// kotachi-ignore[time-in-test]: <why>`",
             )
         } else {
+            val assertion = simpleName(checkNotNull(assertionAround(call)))
             Finding(
                 rule = meta,
                 key = "${decl.key}#clock:$callee:$ordinal",
                 message = "test code `$name` asserts on the real clock (`$shortCallee`)",
                 pos = call.pos,
                 evidence = listOf(
-                    "`$callee` at ${call.pos} is read inside the assertion `${simpleName(checkNotNull(call.argOf))}`",
+                    "`$callee` at ${call.pos} is read inside the assertion `$assertion`",
                     "the reading depends on when and how fast the test runs",
                 ),
                 fix = "inject a `Clock` or `TimeSource` into the code under test " +

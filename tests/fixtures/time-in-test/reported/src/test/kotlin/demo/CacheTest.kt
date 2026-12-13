@@ -6,13 +6,16 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
+import org.assertj.core.api.Assertions.assertThat
 import java.time.Clock
+import java.time.Duration
 import java.time.Instant
 import java.time.ZoneOffset
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -32,6 +35,34 @@ class CacheTest {
         val start = System.nanoTime()
         Cache().put("a")
         assertTrue(System.nanoTime() - start < 50_000_000)
+    }
+
+    // Reported: the measured duration is wrapped in another call inside the assertion.
+    @Test
+    fun putIsFastInSeconds() {
+        val start = System.nanoTime()
+        Cache().put("a")
+        assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(1))
+    }
+
+    // Reported: the reading is the argument of a call nested in the assertion.
+    @Test
+    fun storedBeforeNow() {
+        val stored = Instant.parse("2026-01-01T00:00:00Z")
+        assertTrue(stored.isBefore(Instant.now()))
+    }
+
+    // Reported: the reading goes to a fluent AssertJ assertion.
+    @Test
+    fun storedLongAgo() {
+        val stored = Instant.parse("2026-01-01T00:00:00Z")
+        assertThat(stored).isBefore(Instant.now().minus(Duration.ofDays(1)))
+    }
+
+    // The reading goes to the code under test inside a lambda; the assertion is on the exception.
+    @Test
+    fun rejectsTheFuture() {
+        assertFailsWith<IllegalStateException> { check(Instant.now().isBefore(Instant.EPOCH)) }
     }
 
     // Reported: runBlocking's delay is real time.

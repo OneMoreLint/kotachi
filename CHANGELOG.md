@@ -6,6 +6,13 @@ All notable changes to `kotachi` are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `time-in-test` also reports a clock reading nested in another call inside the assertion
+  (`assertThat(Duration.ofNanos(System.nanoTime() - start))`, `assertTrue(expires.isAfter(Instant.now()))`)
+  and one passed to a fluent AssertJ assertion (`assertThat(expires).isAfter(Instant.now().plus(ttl))`)
+  ([#1](https://github.com/OneMoreLint/kotachi/issues/1), [#2](https://github.com/OneMoreLint/kotachi/issues/2)).
+
 ## [0.3.1] - 2026-12-13
 
 ### Changed
