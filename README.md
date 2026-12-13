@@ -7,6 +7,14 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/OneMoreLint/kotachi/releases/latest"><img src="https://img.shields.io/github/v/release/OneMoreLint/kotachi" alt="Latest release"></a>
+  <a href="https://github.com/OneMoreLint/kotachi/actions/workflows/ci.yml"><img src="https://github.com/OneMoreLint/kotachi/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="#install--usage"><img src="https://img.shields.io/badge/Kotlin%202.2%2B-JDK%2017%2B-2f81f7" alt="Kotlin 2.2 or newer, JDK 17 or newer"></a>
+  <a href="#using-with-coding-agents"><img src="https://img.shields.io/badge/agent%20plugin-Claude%20Code%20%7C%20Codex%20%7C%20Antigravity-8a63d2" alt="Agent plugin for Claude Code, Codex and Antigravity"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
+</p>
+
+<p align="center">
   <a href="#install--usage">Install &amp; Usage</a> &nbsp;·&nbsp;
   <a href="#why-kotachi">Why kotachi?</a> &nbsp;·&nbsp;
   <a href="#rules">Rules (11)</a> &nbsp;·&nbsp;
@@ -43,6 +51,8 @@ error[blocking-in-async]: suspend function `Service.loadConfig` reaches blocking
 ---
 
 ## Install & Usage
+
+> Writing code with an AI agent? Install the [OneMoreLint agent plugin](#agent-plugin) and run `/onemorelint:setup`: it sets kotachi up for you, and the agent then fixes what kotachi finds after every change.
 
 kotachi is one archive that runs on **JDK 17 or newer** on Linux, macOS and Windows. It analyzes
 Kotlin/JVM and Android Gradle builds whose Kotlin is 2.2 or newer; Java modules in the same build are
@@ -296,6 +306,26 @@ body it reports at the call inside the lambda.
 kotachi sits in the agent's loop next to the compiler and the tests. Piped output drops ANSI colors and
 keeps the snippets; `--format json` gives structured findings. Because each finding says why, how to fix it
 and when it is fine, agents fix the code instead of suppressing.
+
+### Agent plugin
+
+If agents write your code, install the [OneMoreLint agent plugin](https://github.com/OneMoreLint/agent-plugins) next to kotachi. It works in Claude Code, Codex and Antigravity, and one install covers tsuka, korsai and kotachi:
+
+```bash
+# Claude Code
+claude plugin install onemorelint --marketplace OneMoreLint/agent-plugins
+# Codex
+codex plugin marketplace add OneMoreLint/agent-plugins && codex plugin add onemorelint@onemorelint
+# Antigravity
+agy plugin install https://github.com/OneMoreLint/agent-plugins
+```
+
+- `/onemorelint:setup` installs kotachi with Homebrew, or with the installer when there is no Homebrew, and runs it once.
+- After the agent changes Kotlin code, the plugin's `lint` skill runs kotachi, makes the change that each finding's `fix` names, and suppresses a finding only when its `legit_if` holds, with a reason. When it cannot tell, it asks you. It never moves findings into a baseline or turns rules off in `kotachi.toml` unless you ask.
+
+In Codex and Antigravity, ask in plain words: "set up kotachi", "lint this for slop".
+
+### Without the plugin
 
 Add this line to your `AGENTS.md` or `CLAUDE.md`:
 
