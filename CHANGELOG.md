@@ -6,6 +6,8 @@ All notable changes to `kotachi` are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-13
+
 ### Added
 
 - `kotachi check`: a deterministic whole-program linter for Kotlin/JVM Gradle builds, on the K2 Kotlin
@@ -32,4 +34,5 @@ All notable changes to `kotachi` are documented here. The format follows
   are kept. Java-only modules of the build are read (with their annotation processors' output) so
   Kotlin code that uses them resolves, and the build's Java toolchain is the JDK analyzed against.
 
-[unreleased]: https://github.com/OneMoreLint/kotachi/commits/main
+[unreleased]: https://github.com/OneMoreLint/kotachi/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/OneMoreLint/kotachi/releases/tag/v0.1.0
