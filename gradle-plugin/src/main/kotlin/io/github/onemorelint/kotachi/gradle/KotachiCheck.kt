@@ -48,6 +48,11 @@ abstract class KotachiCheck : DefaultTask() {
     @get:Internal
     abstract val offline: Property<Boolean>
 
+    /** The `kotachi { }` block of settings as `kotachi.toml` text; absent when the block sets nothing. */
+    @get:Input
+    @get:Optional
+    abstract val config: Property<String>
+
     @get:Input
     @get:Optional
     @get:Option(option = "format", description = "Output format: text, json or sarif.")
@@ -101,11 +106,12 @@ abstract class KotachiCheck : DefaultTask() {
     @TaskAction
     fun check() {
         val root = buildRoot.get().asFile
+        val settings = config.orNull?.let { writeSettings(root, it) }
         val report = output.map { File(it).takeIf(File::isAbsolute) ?: File(root, it) }.orNull
         val exitCode = (report?.let(::openReport) ?: OutputStream.nullOutputStream()).use { out ->
             exec.exec { spec ->
                 spec.executable = launcher().absolutePath
-                spec.args(arguments(root))
+                spec.args(arguments(root) + settings?.let { listOf("--config", it.absolutePath) }.orEmpty())
                 spec.workingDir = root
                 spec.isIgnoreExitValue = true
                 if (report != null) {
@@ -149,6 +155,20 @@ abstract class KotachiCheck : DefaultTask() {
         )
         return listOf("check", root.absolutePath, "--model", modelDir.get().asFile.absolutePath) +
             options.flatMap { (flag, value) -> value.orNull?.let { listOf(flag, it) }.orEmpty() }
+    }
+
+    /** Writes the `kotachi { }` settings where the analyzer reads them; they may not compete with `kotachi.toml`. */
+    private fun writeSettings(root: File, text: String): File {
+        if (File(root, CONFIG_FILE).isFile) {
+            throw GradleException(
+                "kotachi is configured twice: by the kotachi { } block in settings and by $CONFIG_FILE; keep one",
+            )
+        }
+
+        val file = File(modelDir.get().asFile.parentFile, "settings.toml")
+        file.parentFile.mkdirs()
+        file.writeText(text)
+        return file
     }
 
     private fun openReport(report: File): OutputStream {
@@ -218,5 +238,6 @@ abstract class KotachiCheck : DefaultTask() {
 
     private companion object {
         const val RELEASES = "https://github.com/OneMoreLint/kotachi/releases/download"
+        const val CONFIG_FILE = "kotachi.toml"
     }
 }

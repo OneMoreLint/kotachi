@@ -74,7 +74,7 @@ jobs:
             exit 1
           fi
 
-      - name: Stamp the version in gradle.properties
+      - name: Stamp the version in gradle.properties and the README
         run: .github/scripts/set-version.sh "${{ inputs.version }}"
 
       - name: Extract release notes from CHANGELOG.md
@@ -119,6 +119,7 @@ jobs:
           path: |
             CHANGELOG.md
             gradle.properties
+            README.md
             release-notes.md
           if-no-files-found: error
           retention-days: 1
@@ -244,9 +245,10 @@ jobs:
           fi
           cp release-patch/CHANGELOG.md CHANGELOG.md
           cp release-patch/gradle.properties gradle.properties
+          cp release-patch/README.md README.md
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add CHANGELOG.md gradle.properties
+          git add CHANGELOG.md gradle.properties README.md
           if git diff --cached --quiet; then
             echo "Changelog and version were already current for ${VERSION}."
           else

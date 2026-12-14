@@ -89,6 +89,53 @@ class KotachiPluginTest {
         assertTrue("Configuration cache entry reused" in second.output, second.output)
     }
 
+    /** The `kotachi { }` block reaches the analyzer, in the Kotlin DSL of both Gradle lines. */
+    @ParameterizedTest
+    @ValueSource(strings = ["", "8.14.9"])
+    fun `the kotachi block in settings configures kotachiCheck`(gradleVersion: String) {
+        copyFixture()
+        val settings = build.resolve("settings.gradle.kts")
+        settings.writeText(settings.readText() + SETTINGS_BLOCK)
+        // As with isolated projects: once settings use the injected plugin, the Kotlin Gradle plugin's
+        // usage statistics fail to load from the configuration cache under TestKit.
+        val properties = StringBuilder("kotlin.internal.collectFUSMetrics=false\n")
+        val runner = runner("kotachiCheck", "--configuration-cache")
+        if (gradleVersion.isNotEmpty()) {
+            runner.withGradleVersion(gradleVersion)
+            properties.append("org.gradle.java.home=${System.getProperty("kotachi.gradle8JavaHome")}\n")
+        }
+        build.resolve("gradle.properties").writeText(properties)
+
+        val result = runner.buildAndFail()
+
+        assertTrue("class `Formatter` is never used" in result.output, result.output)
+        assertTrue("ShortHandler" !in result.output, result.output)
+        assertTrue("error[package-cycle]" !in result.output, result.output)
+        assertEquals(
+            """
+            |profile = "all"
+            |only = ["unwired-code"]
+            |exclude_paths = ["core/src/main/kotlin/demo/core/Handlers.kt"]
+            |[rules.package-cycle]
+            |enabled = true
+            |
+            """.trimMargin(),
+            build.resolve("build/kotachi/settings.toml").readText().substringAfter("\n"),
+        )
+    }
+
+    @Test
+    fun `the kotachi block and kotachi toml together are an error`() {
+        copyFixture()
+        val settings = build.resolve("settings.gradle.kts")
+        settings.writeText(settings.readText() + SETTINGS_BLOCK)
+        build.resolve("kotachi.toml").writeText("""profile = "slop"""" + "\n")
+
+        val result = runner("kotachiCheck").buildAndFail()
+
+        assertTrue("kotachi is configured twice" in result.output, result.output)
+    }
+
     @Test
     fun `--output writes the report to a file`() {
         copyFixture()
@@ -146,6 +193,17 @@ class KotachiPluginTest {
         // A build script that names the task type reads the plugin's Kotlin metadata.
         const val NAMES_TASK_TYPE = """tasks.named<io.github.onemorelint.kotachi.gradle.KotachiCheck>("kotachiCheck") {
     format.set("text")
+}
+"""
+
+        const val SETTINGS_BLOCK = """
+kotachi {
+    profile = "all"
+    only = listOf("unwired-code")
+    excludePaths = listOf("core/src/main/kotlin/demo/core/Handlers.kt")
+    rules {
+        register("package-cycle") { enabled = true }
+    }
 }
 """
 

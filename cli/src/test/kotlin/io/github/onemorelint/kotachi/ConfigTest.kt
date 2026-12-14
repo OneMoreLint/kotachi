@@ -1,6 +1,8 @@
 package io.github.onemorelint.kotachi
 
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
+import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -50,5 +52,17 @@ class ConfigTest {
         for (bad in badConfigs) {
             assertFailsWith<ToolError>(bad) { parse(bad) }
         }
+    }
+
+    @Test
+    fun `--config reads the given file and names it in errors`(@TempDir dir: Path) {
+        val file = dir.resolve("settings.toml")
+        file.writeText("""profile = "slop"""")
+        assertEquals("slop", Config.load(dir, file).profile)
+
+        file.writeText("""only = ["no-such-rule"]""")
+        val error = assertFailsWith<ToolError> { Config.load(dir, file) }
+        assertTrue(file.toString() in error.message.orEmpty(), error.message)
+        assertFailsWith<ToolError> { Config.load(dir, dir.resolve("missing.toml")) }
     }
 }

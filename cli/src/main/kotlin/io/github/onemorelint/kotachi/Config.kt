@@ -30,7 +30,16 @@ data class Config(
         private val TOP_LEVEL_KEYS = setOf("profile", "only", "ignore", "exclude", "exclude_paths")
         private val RULE_KEYS = setOf("enabled")
 
-        fun load(root: Path): Config {
+        /** [given] is the file `--config` names, read in place of `kotachi.toml` at [root], which may be absent. */
+        fun load(root: Path, given: Path? = null): Config {
+            if (given != null) {
+                if (!given.isRegularFile()) {
+                    throw ToolError("no settings file at $given")
+                }
+
+                return parse(given.readLines(), given.toString())
+            }
+
             val file = root.resolve(CONFIG_FILE)
             if (!file.isRegularFile()) {
                 return Config()

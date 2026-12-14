@@ -17,11 +17,13 @@ import java.nio.file.StandardCopyOption
 /**
  * Applied in settings.gradle(.kts). Applies the init script the CLI uses, so every project gets
  * the same `kotachiModel` task, and adds `kotachiCheck` to the root project: it runs the analyzer
- * on the model those tasks write, and every `check` task depends on it.
+ * on the model those tasks write, and every `check` task depends on it. The `kotachi { }` block
+ * there configures it.
  */
 class KotachiPlugin : Plugin<Settings> {
     override fun apply(settings: Settings) {
         val gradle = settings.gradle
+        val extension = settings.extensions.create("kotachi", KotachiExtension::class.java)
         val buildRoot = settings.rootDir
         val modelDir = File(buildRoot, "build/kotachi/model")
         val extra = gradle.extensions.extraProperties
@@ -40,7 +42,8 @@ class KotachiPlugin : Plugin<Settings> {
         // (isolated projects).
         gradle.settingsEvaluated { evaluated ->
             val modelTasks = projectPaths(evaluated.rootProject).map { "${it.removeSuffix(":")}:kotachiModel" }
-            gradle.lifecycle.beforeProject(AddTasks(buildRoot, modelDir, cacheDir, offline, modelTasks))
+            val config = extension.toToml()
+            gradle.lifecycle.beforeProject(AddTasks(buildRoot, modelDir, cacheDir, offline, modelTasks, config))
         }
     }
 }
@@ -59,6 +62,7 @@ private class AddTasks(
     private val cacheDir: File,
     private val offline: Boolean,
     private val modelTasks: List<String>,
+    private val config: String?,
 ) : IsolatedAction<Project> {
     override fun execute(project: Project) {
         if (project.path == ":") {
@@ -71,6 +75,7 @@ private class AddTasks(
                 task.distributionHome.set(project.providers.gradleProperty("kotachi.home"))
                 task.cacheDir.set(cacheDir)
                 task.offline.set(offline)
+                task.config.set(config)
                 task.dependsOn(modelTasks)
             }
         }

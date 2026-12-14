@@ -62,6 +62,8 @@ data class Options(
     val writeBaseline: Path? = null,
     /** A model directory the Gradle plugin wrote; kotachi then runs no Gradle itself. */
     val model: Path? = null,
+    /** Settings read in place of `kotachi.toml` at the build root; the Gradle plugin writes them. */
+    val config: Path? = null,
 )
 
 fun check(options: Options, out: PrintStream): Int {
@@ -71,7 +73,7 @@ fun check(options: Options, out: PrintStream): Int {
 
     val progress = Progress.fromEnvironment()
     val root = GradleModelLoader.findBuildRoot(options.path)
-    val config = Config.load(root)
+    val config = Config.load(root, options.config)
     val selected = selectRules(options, config)
     val accepted = options.baseline?.let { Baseline.read(it) }.orEmpty()
     val exclude = options.exclude ?: config.exclude.orEmpty()

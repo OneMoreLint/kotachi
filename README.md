@@ -72,7 +72,7 @@ Apply the plugin in `settings.gradle.kts`; nothing else needs installing:
 
 ```kotlin
 plugins {
-    id("io.github.onemorelint.kotachi") version "0.3.1"
+    id("io.github.onemorelint.kotachi") version "0.5.0"
 }
 ```
 
@@ -90,7 +90,8 @@ plugins {
 
 `kotachiCheck` fails the build when kotachi reports findings, and when a module does not compile: kotachi
 prints the compiler's errors and never reports from a partial program. The options are the CLI's; Gradle
-keeps `--profile` for itself, hence `--rule-profile`. `kotachi.toml` configures the plugin as it does the CLI.
+keeps `--profile` for itself, hence `--rule-profile`. The settings go in a `kotachi { }` block in the same
+`settings.gradle.kts`; see [Configuration](#configuration).
 
 The plugin's version is the kotachi release it runs
 ([latest](https://plugins.gradle.org/plugin/io.github.onemorelint.kotachi)). It downloads that release into
@@ -145,7 +146,8 @@ kotachi check . --baseline kotachi-baseline.json       # then report only new fi
 
 `kotachi` exits with **`0`** when clean, **`1`** when it reports findings, and **`2`** when the tool or
 the build fails, ready for CI and agent loops. If a module does not compile, kotachi prints the compiler's
-errors and exits 2: it never reports from a partial program.
+errors and exits 2: it never reports from a partial program. The command-line tool reads its settings from
+`kotachi.toml` at the build root; see [Configuration](#configuration).
 
 </details>
 
@@ -277,30 +279,33 @@ classes, other variants), which the corpus checks on nowinandroid: the fixtures 
 
 ---
 
-## CLI Reference
+## Configuration
 
-```text
-usage: kotachi check [<options>] [<path>]
-       kotachi --help | --version
+With the Gradle plugin, the settings go in a `kotachi { }` block in `settings.gradle.kts`, after `plugins { }`:
+
+```kotlin
+kotachi {
+    profile = "slop"                     // slop, architecture, experimental or all (the default)
+    // only = listOf("unwired-code", "blocking-in-async")
+    ignore = listOf("overwide-contract")
+    exclude = listOf(":samples")
+    excludePaths = listOf("src/main/kotlin/legacy/**")
+    rules {
+        register("package-cycle") { enabled = true }
+    }
+}
 ```
 
-| Flag | Values | Default | Notes |
-|---|---|---|---|
-| `--format` | `text`, `json`, `sarif` | `text` | `json` has a schema version, counts, a ready `suppress` comment and docs links; `sarif` is SARIF 2.1.0 for GitHub code scanning |
-| `--profile` | `slop`, `architecture`, `experimental`, `all` | `all` | Which rules run |
-| `--only` / `--ignore` | comma-separated rules | none | Run exactly these rules / skip these rules |
-| `--exclude` | comma-separated Gradle paths | none | Leave projects out; the public API of the modules they depend on then counts as used |
-| `--color` | `auto`, `always`, `never` | `auto` | `auto` colors only a TTY and respects [`NO_COLOR`](https://no-color.org/) |
-| `--baseline` | file | none | Hide findings recorded in the baseline (by rule and declaration, not by line) |
-| `--write-baseline` | file | none | Record current findings, sorted, and exit 0 |
+Every setting is optional. Unknown profiles and rules and invalid globs fail `kotachiCheck`. Its options
+override the block: `--only` or `--rule-profile` replaces the block's selection (`rules` included, and `--only`
+drops its `ignore`), and `--ignore` replaces its `ignore`.
 
-**Configuration:** `kotachi.toml` at the build root. Unknown keys, unknown rules and invalid globs are errors.
-Command-line flags override it: `--only` or `--profile` replaces the file's selection (`[rules.<rule>]` entries
-included, and `--only` drops its `ignore`), and `--ignore` replaces the file's `ignore`.
+The command-line tool reads the same settings from `kotachi.toml` at the build root, with `exclude_paths` for
+`excludePaths` and a `[rules.<rule>]` table for each rule. Its flags override the file as `kotachiCheck`
+options override the block. Unknown keys are errors too.
 
 ```toml
-profile = "slop"                  # slop, architecture, experimental or all (the default)
-# only = ["unwired-code", "blocking-in-async"]
+profile = "slop"
 ignore = ["overwide-contract"]
 exclude = [":samples"]
 exclude_paths = ["src/main/kotlin/legacy/**"]
@@ -308,6 +313,9 @@ exclude_paths = ["src/main/kotlin/legacy/**"]
 [rules.package-cycle]
 enabled = true
 ```
+
+The plugin reads `kotachi.toml` as well when its block sets nothing. A build with both fails, so the settings
+are never split between two places.
 
 **Suppressions** need a reason; one without a reason, or one that suppresses nothing, is reported as a note.
 Place the comment on the line above the declaration (annotations in between are fine) or as a trailing
@@ -334,6 +342,24 @@ function `blocking-in-async` reports at the function declaration, and on a `laun
 body it reports at the call inside the lambda.
 `unwired-code` also honors `@Suppress("unused")` and the like at every level (declaration, class, file).
 
+## CLI Reference
+
+```text
+usage: kotachi check [<options>] [<path>]
+       kotachi --help | --version
+```
+
+| Flag | Values | Default | Notes |
+|---|---|---|---|
+| `--format` | `text`, `json`, `sarif` | `text` | `json` has a schema version, counts, a ready `suppress` comment and docs links; `sarif` is SARIF 2.1.0 for GitHub code scanning |
+| `--profile` | `slop`, `architecture`, `experimental`, `all` | `all` | Which rules run |
+| `--only` / `--ignore` | comma-separated rules | none | Run exactly these rules / skip these rules |
+| `--exclude` | comma-separated Gradle paths | none | Leave projects out; the public API of the modules they depend on then counts as used |
+| `--color` | `auto`, `always`, `never` | `auto` | `auto` colors only a TTY and respects [`NO_COLOR`](https://no-color.org/) |
+| `--baseline` | file | none | Hide findings recorded in the baseline (by rule and declaration, not by line) |
+| `--write-baseline` | file | none | Record current findings, sorted, and exit 0 |
+| `--config` | file | `kotachi.toml` at the build root | Read the settings from another file |
+
 ---
 
 ## Using with coding agents
@@ -356,7 +382,7 @@ agy plugin install https://github.com/OneMoreLint/agent-plugins
 ```
 
 - `/onemorelint:setup` installs kotachi with Homebrew, or with the installer when there is no Homebrew, and runs it once. Run it again later to update.
-- After the agent changes Kotlin code, the plugin's `lint` skill runs kotachi, makes the change that each finding's `fix` names, and suppresses a finding only when its `legit_if` holds, with a reason. When it cannot tell, it asks you. When a finding is wrong, it says why in the suppression and offers to report the false positive. It never moves findings into a baseline or turns rules off in `kotachi.toml` unless you ask.
+- After the agent changes Kotlin code, the plugin's `lint` skill runs kotachi, makes the change that each finding's `fix` names, and suppresses a finding only when its `legit_if` holds, with a reason. When it cannot tell, it asks you. When a finding is wrong, it says why in the suppression and offers to report the false positive. It never moves findings into a baseline or turns rules off in the settings unless you ask.
 
 Antigravity uses the same `/onemorelint:setup` and `/onemorelint:lint`. In Codex, type `$` instead of `/`: `$onemorelint:setup`, `$onemorelint:lint`.
 
@@ -365,7 +391,7 @@ Antigravity uses the same `/onemorelint:setup` and `/onemorelint:lint`. In Codex
 Add this line to your `AGENTS.md` or `CLAUDE.md`:
 
 ```markdown
-After Kotlin changes, run `kotachi check` and fix what it reports (or add `// kotachi-ignore[<rule>]: <reason>` when its `legit if` applies).
+After Kotlin changes, run `./gradlew kotachiCheck` and fix what it reports (or add `// kotachi-ignore[<rule>]: <reason>` when its `legit if` applies).
 ```
 
 - **JSON in the loop.** `--format json` emits structured findings with schema version, locations, evidence,

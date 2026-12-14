@@ -6,6 +6,14 @@ All notable changes to `kotachi` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- The Gradle plugin takes its settings from a `kotachi { }` block in `settings.gradle(.kts)`: `profile`,
+  `only`, `ignore`, `exclude`, `excludePaths` and `rules { register("<rule>") { enabled = … } }`, the keys of
+  `kotachi.toml`. `kotachiCheck` options override the block as the CLI's flags override the file. The plugin
+  still reads `kotachi.toml` when the block sets nothing; a build that has both fails.
+- `--config <file>`: the CLI reads its settings from that file instead of `kotachi.toml` at the build root.
+
 ## [0.5.0] - 2026-12-14
 
 ### Added
