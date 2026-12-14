@@ -1,5 +1,6 @@
 package io.github.onemorelint.kotachi.gradle
 
+import io.github.onemorelint.kotachi.api.Configuration
 import org.gradle.api.GradleException
 import org.gradle.api.IsolatedAction
 import org.gradle.api.Plugin
@@ -42,8 +43,8 @@ class KotachiPlugin : Plugin<Settings> {
         // (isolated projects).
         gradle.settingsEvaluated { evaluated ->
             val modelTasks = projectPaths(evaluated.rootProject).map { "${it.removeSuffix(":")}:kotachiModel" }
-            val config = extension.toToml()
-            gradle.lifecycle.beforeProject(AddTasks(buildRoot, modelDir, cacheDir, offline, modelTasks, config))
+            val configuration = extension.toConfiguration()
+            gradle.lifecycle.beforeProject(AddTasks(buildRoot, modelDir, cacheDir, offline, modelTasks, configuration))
         }
     }
 }
@@ -62,7 +63,7 @@ private class AddTasks(
     private val cacheDir: File,
     private val offline: Boolean,
     private val modelTasks: List<String>,
-    private val config: String?,
+    private val settings: Configuration?,
 ) : IsolatedAction<Project> {
     override fun execute(project: Project) {
         if (project.path == ":") {
@@ -75,7 +76,7 @@ private class AddTasks(
                 task.distributionHome.set(project.providers.gradleProperty("kotachi.home"))
                 task.cacheDir.set(cacheDir)
                 task.offline.set(offline)
-                task.config.set(config)
+                task.settings.set(settings)
                 task.dependsOn(modelTasks)
             }
         }

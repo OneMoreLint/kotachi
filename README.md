@@ -95,8 +95,11 @@ keeps `--profile` for itself, hence `--rule-profile`. The settings go in a `kota
 
 The plugin's version is the kotachi release it runs
 ([latest](https://plugins.gradle.org/plugin/io.github.onemorelint.kotachi)). It downloads that release into
-the Gradle user home once and checks its SHA-256. It is tested on Gradle 8.14 and 9.9 with Gradle running on
-JDK 17 or newer, and works with the configuration cache and with isolated projects.
+the Gradle user home once and checks its SHA-256. The analysis runs in a Gradle worker process on Gradle's JVM,
+with a quarter of the memory as its heap; `KOTACHI_OPTS` adds JVM options, such as `-Xmx8g`. The worker stays
+up between builds like the Gradle daemon, so later checks start faster. The plugin is tested on Gradle 8.14
+and 9.9 with Gradle running on JDK 17 or newer, and works with the configuration cache and with isolated
+projects.
 
 <details>
 <summary><strong>Command-line tool (Homebrew, install script, archive, source)</strong></summary>
@@ -358,7 +361,6 @@ usage: kotachi check [<options>] [<path>]
 | `--color` | `auto`, `always`, `never` | `auto` | `auto` colors only a TTY and respects [`NO_COLOR`](https://no-color.org/) |
 | `--baseline` | file | none | Hide findings recorded in the baseline (by rule and declaration, not by line) |
 | `--write-baseline` | file | none | Record current findings, sorted, and exit 0 |
-| `--config` | file | `kotachi.toml` at the build root | Read the settings from another file |
 
 ---
 

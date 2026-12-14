@@ -1,14 +1,16 @@
 package io.github.onemorelint.kotachi.gradle
 
-import org.gradle.api.GradleException
+import io.github.onemorelint.kotachi.api.Configuration
 import org.gradle.api.Named
 import org.gradle.api.NamedDomainObjectContainer
 import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.Property
+import java.util.TreeMap
 
 /**
  * The `kotachi { }` block in settings.gradle(.kts). It holds what `kotachi.toml` holds for the CLI, and
- * `kotachiCheck` options override it the same way the CLI's flags override the file.
+ * `kotachiCheck` options override it the same way the CLI's flags override the file. The analyzer checks
+ * the names in it.
  */
 abstract class KotachiExtension {
     /** `slop`, `architecture`, `experimental` or `all` (the default). */
@@ -29,38 +31,23 @@ abstract class KotachiExtension {
     /** Rules turned on or off on top of the profile: `rules { register("package-cycle") { enabled = true } }`. */
     abstract val rules: NamedDomainObjectContainer<KotachiRule>
 
-    /** The settings as `kotachi.toml` text for the analyzer, or null when the block sets nothing. */
-    internal fun toToml(): String? {
-        val lines = ArrayList<String>()
-        profile.orNull?.let { lines += "profile = ${quote(it)}" }
-        val lists = listOf("only" to only, "ignore" to ignore, "exclude" to exclude, "exclude_paths" to excludePaths)
-        for ((key, values) in lists) {
-            val list = values.get().takeIf { it.isNotEmpty() } ?: continue
-            lines += "$key = [${list.joinToString(", ") { quote(it) }}]"
+    /** The settings for the analyzer, or null when the block sets nothing. */
+    internal fun toConfiguration(): Configuration? {
+        val enabled = TreeMap<String, Boolean>()
+        for (rule in rules) {
+            rule.enabled.orNull?.let { enabled[rule.name] = it }
         }
 
-        for (rule in rules.sortedBy { it.name }) {
-            if (!RULE_NAME.matches(rule.name)) {
-                throw GradleException("kotachi { rules }: `${rule.name}` is not a rule name")
-            }
-
-            rule.enabled.orNull?.let { lines += "[rules.${rule.name}]\nenabled = $it" }
-        }
-
-        return lines.takeIf { it.isNotEmpty() }?.joinToString("\n", prefix = HEADER, postfix = "\n")
-    }
-
-    private fun quote(value: String): String {
-        if ('"' in value || '\\' in value || '\n' in value) {
-            throw GradleException("kotachi { }: `$value` may not contain a quote, a backslash or a line break")
-        }
-
-        return "\"$value\""
-    }
-
-    private companion object {
-        val RULE_NAME = Regex("[A-Za-z0-9-]+")
-        const val HEADER = "# Written by the kotachi Gradle plugin from the kotachi { } block in settings.\n"
+        fun ListProperty<String>.given(): List<String>? = get().takeIf { it.isNotEmpty() }
+        val configuration = Configuration(
+            profile.orNull,
+            only.given(),
+            ignore.given(),
+            exclude.given(),
+            excludePaths.given(),
+            enabled,
+        )
+        return configuration.takeIf { it != Configuration(null, null, null, null, null, emptyMap()) }
     }
 }
 

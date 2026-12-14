@@ -11,6 +11,7 @@ import kotlin.io.path.isRegularFile
 import kotlin.io.path.readLines
 
 const val CONFIG_FILE = "kotachi.toml"
+private const val SETTINGS_BLOCK = "the kotachi { } block in settings"
 
 /**
  * `kotachi.toml` at the build root. A strict subset of TOML: top-level keys, string and
@@ -30,16 +31,7 @@ data class Config(
         private val TOP_LEVEL_KEYS = setOf("profile", "only", "ignore", "exclude", "exclude_paths")
         private val RULE_KEYS = setOf("enabled")
 
-        /** [given] is the file `--config` names, read in place of `kotachi.toml` at [root], which may be absent. */
-        fun load(root: Path, given: Path? = null): Config {
-            if (given != null) {
-                if (!given.isRegularFile()) {
-                    throw ToolError("no settings file at $given")
-                }
-
-                return parse(given.readLines(), given.toString())
-            }
-
+        fun load(root: Path): Config {
             val file = root.resolve(CONFIG_FILE)
             if (!file.isRegularFile()) {
                 return Config()
@@ -122,6 +114,22 @@ data class Config(
             return config.copy(enabled = enabled)
         }
 
+        /** The Gradle plugin's [settings], else `kotachi.toml` at [root]; a build may not have both. */
+        fun resolve(root: Path, settings: Config?): Config {
+            if (settings == null) {
+                return load(root)
+            }
+
+            if (root.resolve(CONFIG_FILE).isRegularFile()) {
+                throw ToolError(
+                    "kotachi is configured twice: by $SETTINGS_BLOCK and by $CONFIG_FILE; keep one",
+                )
+            }
+
+            checkNames(settings, SETTINGS_BLOCK)
+            return settings
+        }
+
         /** Profiles, rules and globs named in the file must be valid. */
         private fun checkNames(config: Config, name: String) {
             val profile = config.profile
@@ -129,7 +137,7 @@ data class Config(
                 throw ToolError("$name: unknown profile `$profile`")
             }
 
-            for (rule in config.only.orEmpty() + config.ignore.orEmpty()) {
+            for (rule in config.only.orEmpty() + config.ignore.orEmpty() + config.enabled.keys) {
                 if (ruleNamed(rule) == null) {
                     throw ToolError("$name: unknown rule `$rule`")
                 }

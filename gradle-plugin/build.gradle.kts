@@ -60,6 +60,9 @@ val pluginInfo = tasks.register("pluginInfo") {
 
 sourceSets.main {
     resources.srcDir(pluginInfo)
+    // The types shared with the analyzer, compiled into the plugin's jar: the Plugin Portal serves the
+    // plugin alone, so it can depend on nothing this repository does not publish elsewhere.
+    java.srcDir(isolated.rootProject.projectDirectory.dir("engine-api/src/main/java"))
 }
 
 // The init script the CLI passes with --init-script; the plugin applies the same file.

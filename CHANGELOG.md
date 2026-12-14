@@ -12,7 +12,14 @@ All notable changes to `kotachi` are documented here. The format follows
   `only`, `ignore`, `exclude`, `excludePaths` and `rules { register("<rule>") { enabled = … } }`, the keys of
   `kotachi.toml`. `kotachiCheck` options override the block as the CLI's flags override the file. The plugin
   still reads `kotachi.toml` when the block sets nothing; a build that has both fails.
-- `--config <file>`: the CLI reads its settings from that file instead of `kotachi.toml` at the build root.
+
+### Changed
+
+- The Gradle plugin no longer runs the `kotachi` command: `kotachiCheck` calls the analyzer of the same
+  release in a Gradle worker process, which stays up between builds, so a later check skips the JVM start
+  and the analyzer's warm-up. The worker's heap is a quarter of the memory, as the CLI's JVM takes by
+  default, and `KOTACHI_OPTS` adds JVM options as it does for the CLI. The CLI's undocumented `--model`
+  option, which only the plugin used, is gone.
 
 ## [0.5.0] - 2026-12-14
 

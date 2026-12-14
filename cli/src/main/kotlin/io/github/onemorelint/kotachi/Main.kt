@@ -26,28 +26,33 @@ const val EXIT_ERROR = 2
 
 fun main(args: Array<String>) {
     val stdout = PrintStream(FileOutputStream(FileDescriptor.out), true, Charsets.UTF_8)
-
-    // The last catch is the crash handler: whatever went wrong, exit 2 with the trace and
-    // never print findings from a half-done analysis.
-    @Suppress("TooGenericExceptionCaught", "PrintStackTrace")
-    val code = try {
-        run(args.toList(), stdout)
-    } catch (e: ToolError) {
-        System.err.println("error: ${e.message}")
-        EXIT_ERROR
-    } catch (e: OutOfMemoryError) {
-        System.err.println("error: kotachi ran out of memory; raise it with KOTACHI_OPTS=-Xmx8g")
-        System.err.println(e.toString())
-        EXIT_ERROR
-    } catch (e: Throwable) {
-        // A bug in kotachi or in the frontend: never findings from a half-done analysis.
-        System.err.println("error: internal error in kotachi ${Version.current}; please report it with this trace")
-        e.printStackTrace()
-        EXIT_ERROR
-    }
+    val code = guarded(System.err) { run(args.toList(), stdout) }
     stdout.flush()
     // The Analysis API leaves non-daemon pool threads behind; exit explicitly.
     exitProcess(code)
+}
+
+/**
+ * Runs a whole check, for the CLI and for the Gradle plugin alike. Whatever goes wrong ends in exit
+ * code 2 and a message on [err]: never findings from a half-done analysis.
+ */
+fun guarded(err: PrintStream, block: () -> Int): Int {
+    // The last catch is the crash handler: a bug in kotachi or in the frontend, reported with its trace.
+    @Suppress("TooGenericExceptionCaught", "PrintStackTrace")
+    return try {
+        block()
+    } catch (e: ToolError) {
+        err.println("error: ${e.message}")
+        EXIT_ERROR
+    } catch (e: OutOfMemoryError) {
+        err.println("error: kotachi ran out of memory; raise it with KOTACHI_OPTS=-Xmx8g")
+        err.println(e.toString())
+        EXIT_ERROR
+    } catch (e: Throwable) {
+        err.println("error: internal error in kotachi ${Version.current}; please report it with this trace")
+        e.printStackTrace(err)
+        EXIT_ERROR
+    }
 }
 
 data class Options(
@@ -62,33 +67,33 @@ data class Options(
     val writeBaseline: Path? = null,
     /** A model directory the Gradle plugin wrote; kotachi then runs no Gradle itself. */
     val model: Path? = null,
-    /** Settings read in place of `kotachi.toml` at the build root; the Gradle plugin writes them. */
-    val config: Path? = null,
+    /** The Gradle plugin's `kotachi { }` block, in place of `kotachi.toml`. */
+    val settings: Config? = null,
 )
 
-fun check(options: Options, out: PrintStream): Int {
+fun check(options: Options, out: PrintStream, err: PrintStream = System.err): Int {
     if (options.baseline != null && options.writeBaseline != null) {
         throw ToolError("--baseline and --write-baseline cannot be used together")
     }
 
     val progress = Progress.fromEnvironment()
     val root = GradleModelLoader.findBuildRoot(options.path)
-    val config = Config.load(root, options.config)
+    val config = Config.resolve(root, options.settings)
     val selected = selectRules(options, config)
     val accepted = options.baseline?.let { Baseline.read(it) }.orEmpty()
     val exclude = options.exclude ?: config.exclude.orEmpty()
     val loaded = GradleModelLoader(root, progress).load(exclude, options.model)
     requireJdk()
     for (unit in loaded.testSupport) {
-        System.err.println(
+        err.println(
             "note: $unit is test support (named for tests, or only tests depend on it); kotachi treats it as test code",
         )
     }
 
     progress.say("analyzing ${plural(loaded.model.units.size, "source set")}")
-    val triaged = when (val analysis = analyze(loaded, config, selected, progress)) {
+    val triaged = when (val analysis = analyze(loaded, config, selected, progress, err)) {
         is Analysis.Failed -> {
-            System.err.print(analysis.report)
+            err.print(analysis.report)
             return EXIT_ERROR
         }
 
@@ -97,7 +102,7 @@ fun check(options: Options, out: PrintStream): Int {
 
     if (options.writeBaseline != null) {
         Baseline.write(options.writeBaseline, triaged.active)
-        System.err.println("kotachi: wrote ${plural(triaged.active.size, "finding")} to ${options.writeBaseline}")
+        err.println("kotachi: wrote ${plural(triaged.active.size, "finding")} to ${options.writeBaseline}")
         return EXIT_CLEAN
     }
 
@@ -126,7 +131,13 @@ sealed interface Analysis {
 }
 
 /** Facts → rules → path exclusions → inline suppressions. Everything after the build model. */
-fun analyze(loaded: LoadedModel, config: Config, selected: List<String>, progress: Progress): Analysis {
+fun analyze(
+    loaded: LoadedModel,
+    config: Config,
+    selected: List<String>,
+    progress: Progress,
+    err: PrintStream = System.err,
+): Analysis {
     // The class library the build compiles against: its Java toolchain, else the JDK kotachi runs on.
     val jdk = Path.of(loaded.jdkHome ?: System.getProperty("java.home"))
     // For kotachi's own development: the build model every unit is analyzed with (see AGENTS.md).
@@ -135,7 +146,7 @@ fun analyze(loaded: LoadedModel, config: Config, selected: List<String>, progres
     }
     val facts = when (val result = Extractor(loaded.model, jdk).extract()) {
         is ExtractionResult.Ok -> {
-            for (note in result.notes) System.err.println("note: $note")
+            for (note in result.notes) err.println("note: $note")
             // For kotachi's own development: the facts every rule sees (see AGENTS.md).
             System.getenv("KOTACHI_DUMP_FACTS")?.takeIf { it.isNotBlank() }?.let { file ->
                 Files.writeString(Path.of(file), PRETTY.encodeToString(ProgramFacts.serializer(), result.facts) + "\n")

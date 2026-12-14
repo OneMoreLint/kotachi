@@ -55,14 +55,17 @@ class ConfigTest {
     }
 
     @Test
-    fun `--config reads the given file and names it in errors`(@TempDir dir: Path) {
-        val file = dir.resolve("settings.toml")
-        file.writeText("""profile = "slop"""")
-        assertEquals("slop", Config.load(dir, file).profile)
+    fun `the plugin's settings replace kotachi toml, which may not be there too`(@TempDir dir: Path) {
+        val settings = Config(profile = "slop")
+        assertEquals(settings, Config.resolve(dir, settings))
 
-        file.writeText("""only = ["no-such-rule"]""")
-        val error = assertFailsWith<ToolError> { Config.load(dir, file) }
-        assertTrue(file.toString() in error.message.orEmpty(), error.message)
-        assertFailsWith<ToolError> { Config.load(dir, dir.resolve("missing.toml")) }
+        val unknownRule = Config(enabled = mapOf("no-such-rule" to true))
+        val unknown = assertFailsWith<ToolError> { Config.resolve(dir, unknownRule) }
+        assertTrue("kotachi { } block" in unknown.message.orEmpty(), unknown.message)
+
+        dir.resolve(CONFIG_FILE).writeText("""profile = "architecture"""")
+        assertEquals("architecture", Config.resolve(dir, null).profile)
+        val twice = assertFailsWith<ToolError> { Config.resolve(dir, settings) }
+        assertTrue("configured twice" in twice.message.orEmpty(), twice.message)
     }
 }

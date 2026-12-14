@@ -111,17 +111,6 @@ class KotachiPluginTest {
         assertTrue("class `Formatter` is never used" in result.output, result.output)
         assertTrue("ShortHandler" !in result.output, result.output)
         assertTrue("error[package-cycle]" !in result.output, result.output)
-        assertEquals(
-            """
-            |profile = "all"
-            |only = ["unwired-code"]
-            |exclude_paths = ["core/src/main/kotlin/demo/core/Handlers.kt"]
-            |[rules.package-cycle]
-            |enabled = true
-            |
-            """.trimMargin(),
-            build.resolve("build/kotachi/settings.toml").readText().substringAfter("\n"),
-        )
     }
 
     @Test
@@ -196,13 +185,14 @@ class KotachiPluginTest {
 }
 """
 
+        // The architecture rules, all ignored, and unwired-code turned on: only unwired-code runs.
         const val SETTINGS_BLOCK = """
 kotachi {
-    profile = "all"
-    only = listOf("unwired-code")
+    profile = "architecture"
+    ignore = listOf("long-file", "package-cycle", "wide-directory")
     excludePaths = listOf("core/src/main/kotlin/demo/core/Handlers.kt")
     rules {
-        register("package-cycle") { enabled = true }
+        register("unwired-code") { enabled = true }
     }
 }
 """

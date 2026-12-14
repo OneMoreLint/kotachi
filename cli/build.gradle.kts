@@ -5,6 +5,7 @@ plugins {
 }
 
 dependencies {
+    implementation(projects.engineApi)
     implementation(projects.semantic)
     implementation(libs.clikt)
 }
