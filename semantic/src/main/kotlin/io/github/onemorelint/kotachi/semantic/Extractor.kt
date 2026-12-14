@@ -109,8 +109,8 @@ private val COMPILER_PLUGINS = mapOf(
         ),
 )
 
-/** Name suffix of the module that holds a multiplatform compilation's common source sets. */
-private const val COMMON_SUFFIX = "#common"
+/** Separates a unit's id from the level of the module that holds a level of its common source sets. */
+private const val COMMON_SEPARATOR = "#common"
 
 /** Top-level packages of the platform, whose classes a source set may only stand in for. */
 private val PLATFORM_PACKAGES = listOf("android", "java", "javax")
@@ -198,20 +198,26 @@ class Extractor(private val model: ProjectModel, private val jdkHome: Path) {
                         }
                     }
 
-                    // Multiplatform: the common source sets the compilation refines, with their `expect`s.
-                    val commonRoots = unit.commonRoots.map { root.resolve(it).normalize() }.filter { it.isDirectory() }
-                    val common = commonRoots.takeIf { it.isNotEmpty() }?.let { roots ->
-                        buildKtSourceModule {
-                            roots.forEach { addSourceRoot(it) }
-                            configure(unit.id + COMMON_SUFFIX)
+                    // Multiplatform: the common source sets the compilation refines, level by level, with their
+                    // `expect`s; each level refines the ones before it.
+                    val levels = unit.commonRoots.map { level ->
+                        level.map { root.resolve(it).normalize() }.filter { it.isDirectory() }
+                    }.filter { it.isNotEmpty() }
+                    val common = ArrayList<KaSourceModule>()
+                    for ((index, level) in levels.withIndex()) {
+                        common += buildKtSourceModule {
+                            level.forEach { addSourceRoot(it) }
+                            configure("${unit.id}$COMMON_SEPARATOR$index")
+                            common.forEach { addDependsOnDependency(it) }
                         }
                     }
+                    val commonRoots = levels.flatten().toSet()
                     val module = buildKtSourceModule {
                         sourceRoots(unit).filter { it !in commonRoots }.forEach { addSourceRoot(it) }
                         configure(unit.id)
-                        common?.let { addDependsOnDependency(it) }
+                        common.forEach { addDependsOnDependency(it) }
                     }
-                    modules[unit.id] = listOfNotNull(module, common)
+                    modules[unit.id] = listOf(module) + common
                     modules.getValue(unit.id).forEach { addModule(it) }
                 }
             }
@@ -225,7 +231,7 @@ class Extractor(private val model: ProjectModel, private val jdkHome: Path) {
                 .filterIsInstance<KtFile>()
                 .filter { claimed.add(relPath(root, it)) }
                 .sortedBy { relPath(root, it) }
-            val unit = module.name.removeSuffix(COMMON_SUFFIX)
+            val unit = module.name.substringBefore(COMMON_SEPARATOR)
             filesByUnit[unit] = (filesByUnit[unit].orEmpty() + files).sortedBy { relPath(root, it) }
         }
 

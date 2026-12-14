@@ -9,3 +9,5 @@ actual class Clock actual constructor() {
 }
 
 actual typealias Lock = java.util.concurrent.locks.ReentrantLock
+
+actual fun deviceName(): String = "jvm"

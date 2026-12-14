@@ -60,9 +60,11 @@ Kotlin/JVM and Android Gradle builds whose Kotlin is 2.2 or newer; Java modules 
 read so that Kotlin code using them resolves. Android builds need the Android SDK (`ANDROID_HOME`), as
 they do for Gradle itself. In an Android module kotachi analyzes one variant, the first debug one by name.
 The other flavors and build types are scanned for names, so code only they use is not reported.
-A Kotlin Multiplatform module is analyzed through its JVM target (`jvm()`): its common and JVM sources,
-with `expect` and `actual` paired as in the build. The other targets' sources (iOS, JS, Android) are
-scanned for names the same way. A multiplatform module without a JVM target is left out with `--exclude`.
+A Kotlin Multiplatform module is analyzed through its Android target when it has one (`androidTarget()` or
+the multiplatform Android library plugin), as the Android modules that use it see it, and through its JVM
+target (`jvm()`) otherwise: the common sources and that target's, with `expect` and `actual` paired as in
+the build. The other targets' sources (iOS, JS, desktop) are scanned for names the same way. A
+multiplatform module with neither target is left out with `--exclude`.
 
 ### Gradle plugin (recommended)
 

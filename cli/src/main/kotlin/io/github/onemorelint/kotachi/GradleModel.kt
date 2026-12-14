@@ -71,7 +71,7 @@ private data class RawUnit(
     val mainClasses: List<String> = emptyList(),
     val referencedNames: List<String> = emptyList(),
     val inactiveDirs: List<String> = emptyList(),
-    val commonDirs: List<String> = emptyList(),
+    val commonDirs: List<List<String>> = emptyList(),
     val isLibrary: Boolean = false,
     /** A source set of a project without Kotlin: analyzed only so that Kotlin code using it resolves. */
     val javaOnly: Boolean = false,
@@ -226,8 +226,11 @@ class GradleModelLoader(private val buildRoot: Path, private val progress: Progr
                     mainClasses = raw.mainClasses.sorted(),
                     referencedNames = raw.referencedNames.sorted(),
                     inactiveRoots = raw.inactiveDirs.map { rel(root, Path.of(it)) }.sorted(),
-                    commonRoots = raw.commonDirs.map { rel(root, Path.of(it)) }
-                        .filter { it in kotlinRootSet || it in generatedRoots }.sorted(),
+                    commonRoots = raw.commonDirs.map { level ->
+                        level.map { rel(root, Path.of(it)) }
+                            .filter { it in kotlinRootSet || it in generatedRoots }
+                            .sorted()
+                    }.filter { it.isNotEmpty() },
                 )
             }
         }

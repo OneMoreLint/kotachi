@@ -8,9 +8,11 @@ All notable changes to `kotachi` are documented here. The format follows
 
 ### Added
 
-- Kotlin Multiplatform modules with a JVM target: kotachi analyzes the common and JVM sources of the JVM
-  target, pairs `expect` with `actual`, and scans the other targets' sources for names, so code only iOS
-  or JS uses is not reported. Before, any multiplatform module had to be left out with `--exclude`.
+- Kotlin Multiplatform modules with an Android or JVM target: kotachi analyzes the common sources with
+  those of the Android target (`androidTarget()` or `com.android.kotlin.multiplatform.library`), or else
+  of the JVM target, pairs `expect` with `actual` across intermediate source sets, and scans the other
+  targets' sources for names, so code only iOS or JS uses is not reported. An `expect` that nothing
+  uses is reported with its `actual`. Before, any multiplatform module had to be left out with `--exclude`.
 
 ### Fixed
 

@@ -59,9 +59,9 @@ data class UnitModel(
      */
     val inactiveRoots: List<String> = emptyList(),
     /**
-     * Of [kotlinRoots], the multiplatform source sets this compilation's own one refines (`commonMain` under
-     * `jvmMain`). They are analyzed as a module of their own, so that `expect` and `actual` meet as they do in
-     * the build.
+     * Of [kotlinRoots], the multiplatform source sets this compilation's own ones refine, by level: commonMain
+     * first, then a jvmAndAndroidMain. Each level is analyzed as a module of its own, refined by the next, so that
+     * `expect` and `actual` meet as they do in the build.
      */
-    val commonRoots: List<String> = emptyList(),
+    val commonRoots: List<List<String>> = emptyList(),
 )

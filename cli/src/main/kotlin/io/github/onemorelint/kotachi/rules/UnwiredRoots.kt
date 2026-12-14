@@ -223,8 +223,12 @@ internal class Roots(val program: Program) {
 }
 
 private fun platformReason(decl: Decl): String? = when {
-    decl.flags.any { it in setOf("expect", "actual", "external") } -> "platform declaration"
+    // An `expect` shares its key with its `actual`, so the uses of either count, except for an `actual typealias`,
+    // whose `expect class` has a key of another kind.
+    "external" in decl.flags || ("actual" in decl.flags && decl.kind == DeclKind.TYPEALIAS) -> "platform declaration"
+
     "operator" in decl.flags && decl.parent == null -> "top-level operator"
+
     else -> null
 }
 

@@ -23,3 +23,11 @@ expect class Clock() {
 expect class Lock()
 
 fun stamp(): String = "${Clock().now()} ${Lock()}"
+
+// An intermediate source set (jvmAndIosMain) holds the actual.
+expect fun lineSeparator(): String
+
+fun lines(vararg parts: String): String = parts.joinToString(lineSeparator())
+
+// Reported: an expect and its actuals that nothing calls.
+expect fun deviceName(): String

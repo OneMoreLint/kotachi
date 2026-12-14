@@ -7,3 +7,5 @@ actual class Clock actual constructor() {
 }
 
 actual class Lock actual constructor()
+
+actual fun deviceName(): String = "ios"

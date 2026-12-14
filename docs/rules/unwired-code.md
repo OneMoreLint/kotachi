@@ -56,7 +56,9 @@ error[unwired-code]: function `isEven` and 1 more declaration are never used: on
 - Android: classes named in the module's manifests (`android:name`, `backupAgent`,
   `targetActivity`, …) and the instrumentation runner; names in the source sets of the flavors
   and build types kotachi does not analyze (it analyzes one debug variant).
-- `expect`/`actual`/`external` declarations and top-level operators.
+- `external` declarations, `actual typealias`es and top-level operators. An `expect` and its
+  `actual` count as one declaration, used when either is; the other targets' sources count only
+  where they use a name, not where they declare one.
 
 A live member keeps its class alive, not the other way round. A live class keeps alive what
 the runtime calls without a reference: enum entries, companions, constructor properties,

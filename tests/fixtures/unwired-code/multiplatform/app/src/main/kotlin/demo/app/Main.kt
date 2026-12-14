@@ -7,4 +7,5 @@ fun main() {
     println(greeting())
     println(platformName())
     println(demo.shared.stamp())
+    println(demo.shared.lines("a", "b"))
 }

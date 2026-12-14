@@ -67,7 +67,8 @@ object UnwiredCode : Rule {
             return false
         }
 
-        val skipFlags = setOf("override", "operator", "expect", "actual", "external")
+        // An `actual` stands for its `expect` too (they share a key), so it is reported when neither is used.
+        val skipFlags = setOf("override", "operator", "external")
         return decl.flags.none { it in skipFlags }
     }
 

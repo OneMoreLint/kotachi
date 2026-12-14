@@ -48,7 +48,7 @@ def compilerPluginOf = [
 ]
 def libraryPlugins = ['maven-publish', 'java-gradle-plugin', 'com.vanniktech.maven.publish', 'com.gradle.plugin-publish']
 def unsupportedPlugins = [
-    'org.jetbrains.kotlin.multiplatform': 'Kotlin Multiplatform without a JVM target',
+    'org.jetbrains.kotlin.multiplatform': 'Kotlin Multiplatform without a JVM or Android target',
     'org.jetbrains.kotlin.js'           : 'Kotlin/JS',
 ]
 def androidPlugins = ['com.android.application', 'com.android.library', 'com.android.dynamic-feature', 'com.android.test']
@@ -59,23 +59,37 @@ def isAndroidKotlin = { Project p ->
     androidPlugins.any { p.pluginManager.hasPlugin(it) } &&
         (p.extensions.findByName('kotlin')?.getClass()?.name?.contains('KotlinAndroidProjectExtension') ?: false)
 }
-// The JVM target of a Kotlin Multiplatform project: kotachi analyzes its compilations (common and JVM
-// sources together) and treats the other targets' sources as another build variant's.
-def multiplatformJvmTarget = { Project p ->
-    p.pluginManager.hasPlugin('org.jetbrains.kotlin.multiplatform') ?
-        p.extensions.getByName('kotlin').targets.find { it.platformType.name == 'jvm' } : null
+// The target kotachi analyzes a Kotlin Multiplatform project through: Android when it has one, as the Android
+// modules that depend on it see it, otherwise JVM. Its compilations hold the common sources too; the other
+// targets' sources are scanned for names, as another Android variant's are.
+def multiplatformTarget = { Project p ->
+    if (!p.pluginManager.hasPlugin('org.jetbrains.kotlin.multiplatform')) {
+        return null
+    }
+    def targets = p.extensions.getByName('kotlin').targets
+    targets.find { it.platformType.name == 'androidJvm' } ?: targets.find { it.platformType.name == 'jvm' }
+}
+// How many source sets a multiplatform source set refines on its longest path: 0 for commonMain.
+def refinementDepth
+refinementDepth = { ss -> ss.dependsOn.isEmpty() ? 0 : ss.dependsOn.collect { refinementDepth(it) }.max() + 1 }
+def isMultiplatformAndroid = { Project p -> multiplatformTarget(p)?.platformType?.name == 'androidJvm' }
+// Android variants, as the Android Gradle plugin makes them: an Android module, or a multiplatform one whose
+// `androidTarget()` an application or library plugin builds. The multiplatform library plugin
+// (`com.android.kotlin.multiplatform.library`) has one variant, whose compilations are named for their kind.
+def hasAndroidVariants = { Project p ->
+    isAndroidKotlin(p) || (isMultiplatformAndroid(p) && androidPlugins.any { p.pluginManager.hasPlugin(it) })
 }
 def isKotlinProject = { Project p ->
-    p.pluginManager.hasPlugin('org.jetbrains.kotlin.jvm') || isAndroidKotlin(p) || multiplatformJvmTarget(p) != null
+    p.pluginManager.hasPlugin('org.jetbrains.kotlin.jvm') || isAndroidKotlin(p) || multiplatformTarget(p) != null
 }
 // Plugins kotachi cannot analyze a project with: Kotlin Multiplatform without a JVM target, Kotlin/JS.
 def unsupportedOf = { Project p ->
     unsupportedPlugins.findAll { id, label ->
-        p.pluginManager.hasPlugin(id) && !(id == 'org.jetbrains.kotlin.multiplatform' && multiplatformJvmTarget(p) != null)
+        p.pluginManager.hasPlugin(id) && !(id == 'org.jetbrains.kotlin.multiplatform' && multiplatformTarget(p) != null)
     }.collect { id, label -> label }.sort(false)
 }
-// The Kotlin compilations kotachi analyzes: the JVM target's in a multiplatform project.
-def kotlinCompilations = { Project p -> (multiplatformJvmTarget(p) ?: p.extensions.getByName('kotlin').target).compilations }
+// The Kotlin compilations kotachi analyzes: the chosen target's in a multiplatform project.
+def kotlinCompilations = { Project p -> (multiplatformTarget(p) ?: p.extensions.getByName('kotlin').target).compilations }
 // Projects kotachi reads from source: Kotlin ones, and plain Java ones whose classes Kotlin code uses.
 def isSourceProject = { Project p ->
     (isKotlinProject(p) || p.pluginManager.hasPlugin('java')) && unsupportedOf(p).isEmpty()
@@ -166,7 +180,15 @@ def resolveClasspath = { Map spec ->
 
 // The one Android variant kotachi analyzes: the first debug variant by name (`debug`, `demoDebug`).
 def androidVariant = { Project p ->
-    p.extensions.getByName('kotlin').target.compilations*.name.findAll { it == 'debug' || it.endsWith('Debug') }.sort().find()
+    kotlinCompilations(p)*.name.findAll { it == 'debug' || it.endsWith('Debug') }.sort().find()
+}
+
+// Compilation of the multiplatform Android library plugin -> kotachi source set: `main`, host tests `test`,
+// device tests `androidTest`.
+def androidLibrarySourceSetOf = { String compilation ->
+    def name = compilation.toLowerCase(Locale.ROOT)
+    name == 'main' ? 'main' : !name.contains('test') ? null :
+        (name.contains('device') || name.contains('instrumented')) ? 'androidTest' : 'test'
 }
 
 // Kotlin compilation name -> kotachi source set: the variant is `main`, its tests `test` and `androidTest`.
@@ -260,8 +282,10 @@ def modelSpec = { Project project ->
     // that depend on it compile against what its variants publish.
     spec.artifacts = project.configurations.toList().findAll { it.canBeConsumed && !it.canBeResolved }
         .collectEntries { [(it.name): it.outgoing.artifacts.files] }
-    def android = isAndroidKotlin(project)
-    def multiplatform = multiplatformJvmTarget(project) != null
+    def android = hasAndroidVariants(project)
+    def multiplatform = multiplatformTarget(project) != null
+    // The multiplatform Android library plugin: no variants, but the platform classes all the same.
+    def androidLibraryTarget = isMultiplatformAndroid(project) && !android
     if (!isKotlinProject(project) && isSourceProject(project)) {
         // Java only: its sources are analyzed with the Kotlin ones, so Kotlin code that uses them resolves.
         project.extensions.getByName('sourceSets').each { ss ->
@@ -314,15 +338,22 @@ def modelSpec = { Project project ->
         model.rJar = rTask == null ? null : rJarOf(rTask)?.canonicalPath
     }
 
-    // Sources of a multiplatform project's other targets (iOS, JS, Android): not compiled here.
+    // Sources of a multiplatform project's other targets (iOS, JS, desktop): not compiled here. The source sets
+    // the other targets compile too (commonMain, a jvmAndAndroidMain) are common: `expect` lives there.
     def otherTargetDirs = new TreeSet()
+    def sharedSourceSets = [] as Set // determinism: lookup only
     if (multiplatform) {
-        def analyzed = kotlinCompilations(project).collectMany { it.allKotlinSourceSets } as Set // determinism: lookup only
+        def target = multiplatformTarget(project)
+        def analyzed = target.compilations.collectMany { it.allKotlinSourceSets } as Set // determinism: lookup only
         kotlin.sourceSets.findAll { !analyzed.contains(it) }.each { otherTargetDirs.addAll(it.kotlin.srcDirs) }
+        kotlin.targets.findAll { it != target }.each { other ->
+            other.compilations.each { sharedSourceSets.addAll(it.allKotlinSourceSets) }
+        }
     }
 
     kotlinCompilations(project).each { compilation ->
-        def sourceSetName = android ? androidSourceSetOf(variant, compilation.name) : compilation.name
+        def sourceSetName = android ? androidSourceSetOf(variant, compilation.name) :
+            androidLibraryTarget ? androidLibrarySourceSetOf(compilation.name) : compilation.name
         if (sourceSetName == null) {
             return
         }
@@ -362,18 +393,30 @@ def modelSpec = { Project project ->
             lazy.extraNames = sourceSetName == 'androidTest' && runner != null ? [runner] : []
             lazy.androidDirs = project.files(androidSourcesOf(project)[compilation.name] ?: [])
             lazy.declaredDirs = declared as List
+            if (multiplatform) {
+                // The Android Gradle plugin's variant sources hold neither commonMain nor androidMain.
+                lazy.kotlinDirs = kotlinDirs as List
+            }
         } else {
             unit.kotlinDirs = kotlinDirs.collect { it.canonicalPath }.sort(false)
             unit.referencedNames = []
             unit.inactiveDirs = []
-            lazy.otherTargetDirs = otherTargetDirs as List
-            if (multiplatform) {
-                // commonMain under jvmMain: a module of their own for the frontend, as in the build.
-                def common = sourceSets.findAll { it != compilation.defaultSourceSet }.collectMany { it.kotlin.srcDirs }
-                unit.commonDirs = common.collect { it.canonicalPath }.sort(false)
-            }
             // Sources a generator registered on the compile task but not on a source set.
             lazy.sources = compileTask.sources
+        }
+        if (multiplatform) {
+            lazy.otherTargetDirs = otherTargetDirs as List
+            // commonMain under jvmMain or androidMain: modules of their own for the frontend, as in the build, one
+            // per level of refinement (commonMain, then a jvmAndAndroidMain), so that `expect` and `actual` meet.
+            def levels = new TreeMap()
+            sourceSets.findAll { sharedSourceSets.contains(it) }.each { ss ->
+                def dirs = levels.computeIfAbsent(refinementDepth(ss)) { new TreeSet() }
+                dirs.addAll(ss.kotlin.srcDirs.collect { it.canonicalPath })
+            }
+            unit.commonDirs = levels.values().collect { it as List }
+        }
+        if (androidLibraryTarget) {
+            lazy.boot = project.extensions.getByName('androidComponents').sdkComponents.bootClasspath
         }
         unit.javaDirs = javaDirs.collect { it.canonicalPath }.sort(false)
         unit.resourceDirs = resourceDirs.collect { it.canonicalPath }.sort(false)
@@ -382,7 +425,7 @@ def modelSpec = { Project project ->
         }
 
         def configuration = project.configurations.getByName(compilation.compileDependencyConfigurationName)
-        lazy.classpath = classpathSpec(project, configuration, javaSourceSet, sourceSetName, android)
+        lazy.classpath = classpathSpec(project, configuration, javaSourceSet, sourceSetName, android || androidLibraryTarget)
         if (android) {
             // The platform and this module's R classes; kotachi adds those of the Android modules it depends on.
             lazy.boot = project.extensions.getByName('androidComponents').sdkComponents.bootClasspath
@@ -467,7 +510,7 @@ def writeModel = { Map spec, File out ->
             return unit
         }
         if (lazy.androidDirs != null) {
-            def kotlinDirs = lazy.androidDirs.files.findAll { it.isDirectory() } as TreeSet
+            def kotlinDirs = (lazy.androidDirs.files + (lazy.kotlinDirs ?: [])).findAll { it.isDirectory() } as TreeSet
             unit.kotlinDirs = kotlinDirs.collect { it.canonicalPath }.sort(false)
             // Other flavors and build types: not compiled with this variant, but what they use is used.
             def active = kotlinDirs.collect { it.canonicalPath } as TreeSet
@@ -475,11 +518,14 @@ def writeModel = { Map spec, File out ->
             unit.inactiveDirs = inactive.collect { it.canonicalPath }.sort(false)
             def names = lazy.manifests.collectMany { manifest, namespace -> manifestNames(manifest, namespace) } + lazy.extraNames
             unit.referencedNames = names.unique().sort(false)
-            unit.bootClasspath = lazy.boot.get()*.asFile.collect { it.canonicalPath }
             unit.rJars = lazy.rJars.collect { it.canonicalPath }
         }
+        if (lazy.boot != null) {
+            unit.bootClasspath = lazy.boot.get()*.asFile.collect { it.canonicalPath }
+        }
         if (lazy.otherTargetDirs != null) {
-            unit.inactiveDirs = lazy.otherTargetDirs.findAll { it.isDirectory() }.collect { it.canonicalPath }.sort(false)
+            def inactive = (unit.inactiveDirs + lazy.otherTargetDirs.findAll { it.isDirectory() }.collect { it.canonicalPath }) as TreeSet
+            unit.inactiveDirs = inactive.findAll { !unit.kotlinDirs.contains(it) }.sort(false)
         }
         def extraDirs = new TreeSet()
         if (lazy.generated != null) {
@@ -539,25 +585,31 @@ def configureProject = { Project project ->
         }
         // A multiplatform project declares its targets in its build script: read them when the graph is built.
         task.dependsOn(project.provider {
-            def jvm = multiplatformJvmTarget(project)
-            jvm == null ? [] : jvm.compilations.toList().collect { it.compileTaskProvider.get().sources }
+            def target = multiplatformTarget(project)
+            if (target == null) {
+                return []
+            }
+            def variant = hasAndroidVariants(project) ? androidVariant(project) : null
+            target.compilations.toList().findAll { variant == null || androidSourceSetOf(variant, it.name) != null }
+                .collect { it.compileTaskProvider.get().sources }
         })
         // Annotation processors write sources only while Java compiles, so a source set that has
         // processors is compiled first, as KSP and kapt run before Kotlin analysis.
         task.dependsOn(project.provider {
-            if (!isSourceProject(project) || isAndroidKotlin(project)) {
+            def javaSourceSets = project.extensions.findByName('sourceSets')
+            if (!isSourceProject(project) || isAndroidKotlin(project) || javaSourceSets == null) {
                 return []
             }
-            project.extensions.getByName('sourceSets').toList().findAll { hasAnnotationProcessors(project, it) }
+            javaSourceSets.toList().findAll { hasAnnotationProcessors(project, it) }
                 .collect { project.tasks.named(it.compileJavaTaskName) }
         })
         // Android variants exist only after evaluation; the provider runs when the task graph is built.
         task.dependsOn(project.provider {
-            if (!isAndroidKotlin(project)) {
+            if (!hasAndroidVariants(project)) {
                 return []
             }
             def variant = androidVariant(project)
-            def compilations = project.extensions.getByName('kotlin').target.compilations.toList().findAll { androidSourceSetOf(variant, it.name) != null }
+            def compilations = kotlinCompilations(project).toList().findAll { androidSourceSetOf(variant, it.name) != null }
             // A file collection keeps the providers' producer tasks as dependencies.
             [project.files(compilations.collectMany { androidSourcesOf(project)[it.name] ?: [] })] +
                 compilations.collect { rTaskOf(project, it.name) }.findAll { it != null }
