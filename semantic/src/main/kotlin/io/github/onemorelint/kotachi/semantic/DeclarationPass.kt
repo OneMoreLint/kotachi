@@ -16,6 +16,7 @@ import org.jetbrains.kotlin.analysis.api.symbols.KaPropertySymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaValueParameterSymbol
 import org.jetbrains.kotlin.kdoc.psi.api.KDoc
 import org.jetbrains.kotlin.lexer.KtTokens
+import org.jetbrains.kotlin.name.ClassId
 import org.jetbrains.kotlin.psi.KtAnnotationEntry
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtCallableDeclaration
@@ -36,7 +37,17 @@ import org.jetbrains.kotlin.psi.KtPrimaryConstructor
 import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtTypeAlias
 import org.jetbrains.kotlin.psi.psiUtil.getStrictParentOfType
+import org.jetbrains.kotlin.psi.psiUtil.isExpectDeclaration
 import java.util.TreeSet
+
+/** Meta-annotations of annotations that only say who may use a declaration. */
+private val USE_MARKERS = setOf("kotlin.RequiresOptIn", "kotlin.DslMarker")
+
+/** An opt-in or DSL marker: an annotation that restricts who may use a declaration. */
+private fun KaSession.isUseMarker(annotation: ClassId): Boolean {
+    val marks = findClass(annotation)?.annotations ?: return false
+    return marks.any { it.classId?.asFqNameString() in USE_MARKERS }
+}
 
 /** First pass over every Kotlin file: records file facts, suppressions, directives and declarations. */
 internal class DeclarationPass(private val walker: FileWalker, private val directives: DirectiveReader) {
@@ -72,6 +83,13 @@ internal class DeclarationPass(private val walker: FileWalker, private val direc
     private fun KaSession.declaration(element: KtDeclaration, unitId: String) {
         val (kind, symbol) = resolveDeclaration(element) ?: return
         val key = declarationKey(element, kind, symbol, unitId)
+        // An `expect` declaration shares its key with the `actual` the compilation pairs it with: that one is the
+        // declaration, and uses of the `expect` count for it.
+        if (element.isExpectDeclaration()) {
+            walker.keyByPsi[element] = key
+            return
+        }
+
         // Keys must never collide: two declarations under one key would merge their facts.
         walker.decls[key]?.let { other ->
             throw IllegalStateException("declaration key collision: $key for ${walker.pos(element)} and ${other.pos}")
@@ -147,7 +165,8 @@ internal class DeclarationPass(private val walker: FileWalker, private val direc
 
     /**
      * Annotations of the declaration, of a property's backing field (`@Transient`, `@field:Inject`) and of a
-     * constructor property's parameter (`@param:Json`).
+     * constructor property's parameter (`@param:Json`). Opt-in markers (`@ExperimentalMaterial3Api`) and DSL
+     * markers are left out: they restrict who may use a declaration, and nothing reads them at run time.
      */
     private fun KaSession.annotations(element: KtDeclaration, symbol: KaDeclarationSymbol): List<String> {
         val owners = listOfNotNull(
@@ -156,7 +175,9 @@ internal class DeclarationPass(private val walker: FileWalker, private val direc
             (element as? KtParameter)?.symbol,
         )
 
-        return owners.flatMap { owner -> owner.annotations.mapNotNull { it.classId?.asFqNameString() } }
+        return owners.flatMap { owner -> owner.annotations.mapNotNull { it.classId } }
+            .filterNot { isUseMarker(it) }
+            .map { it.asFqNameString() }
             .sorted()
             .distinct()
     }

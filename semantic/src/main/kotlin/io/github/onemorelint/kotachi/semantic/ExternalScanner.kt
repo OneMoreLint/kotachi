@@ -11,6 +11,10 @@ import kotlin.streams.asSequence
 
 internal val DOTTED_NAME = Regex("""[A-Za-z_][A-Za-z0-9_]*(?:[.$][A-Za-z_][A-Za-z0-9_]*)+""")
 
+/** An import line of Kotlin or Java source held in a string. */
+internal val SOURCE_IMPORT =
+    Regex("""^\s*import\s+(?:static\s+)?([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+)""", RegexOption.MULTILINE)
+
 private val IDENTIFIER = Regex("""[A-Za-z_$][A-Za-z0-9_$]*""")
 
 /** Generator banners sit in a file's first lines. */

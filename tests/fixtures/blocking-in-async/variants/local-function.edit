@@ -1,0 +1,12 @@
+A local function runs where the code around it calls it: a file read in one blocks the suspend function.
+
+--- src/main/kotlin/demo/Local.kt
++++
+package demo
+
+import java.io.File
+
+suspend fun countLines(path: String): Int {
+    suspend fun read(): String = File(path).readText()
+    return read().lines().size
+}

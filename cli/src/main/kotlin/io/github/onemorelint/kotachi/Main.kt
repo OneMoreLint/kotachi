@@ -163,7 +163,7 @@ fun analyze(loaded: LoadedModel, config: Config, selected: List<String>, progres
             return Analysis.Failed(report.toString())
         }
     }
-    val program = Program(facts, openWorld = loaded.excluded.isNotEmpty())
+    val program = Program(facts, loaded.usedByExcluded.toSortedSet())
     val excludedPaths = config.excludePaths.map { Config.compileGlob(it) }
     progress.say("running ${plural(selected.size, "rule")}")
     val raw = selected

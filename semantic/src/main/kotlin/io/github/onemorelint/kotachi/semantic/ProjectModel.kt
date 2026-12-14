@@ -58,4 +58,10 @@ data class UnitModel(
      * redeclare this variant's classes, but the names they use count as used.
      */
     val inactiveRoots: List<String> = emptyList(),
+    /**
+     * Of [kotlinRoots], the multiplatform source sets this compilation's own one refines (`commonMain` under
+     * `jvmMain`). They are analyzed as a module of their own, so that `expect` and `actual` meet as they do in
+     * the build.
+     */
+    val commonRoots: List<String> = emptyList(),
 )

@@ -7,6 +7,7 @@ import kotlinx.serialization.json.Json
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.SortedSet
 import java.util.TreeSet
 import kotlin.io.path.exists
 import kotlin.io.path.invariantSeparatorsPathString
@@ -70,6 +71,7 @@ private data class RawUnit(
     val mainClasses: List<String> = emptyList(),
     val referencedNames: List<String> = emptyList(),
     val inactiveDirs: List<String> = emptyList(),
+    val commonDirs: List<String> = emptyList(),
     val isLibrary: Boolean = false,
     /** A source set of a project without Kotlin: analyzed only so that Kotlin code using it resolves. */
     val javaOnly: Boolean = false,
@@ -82,6 +84,8 @@ data class LoadedModel(
     val model: ProjectModel,
     /** Modules left out by `--exclude`. */
     val excluded: List<String>,
+    /** Analyzed units that an excluded module depends on, directly or through other units: it may use their API. */
+    val usedByExcluded: List<String> = emptyList(),
     /** Production units that only tests of other modules depend on; analyzed as test code. */
     val testSupport: List<String> = emptyList(),
     /** The newest Java toolchain the analyzed modules compile with; null when none names one. */
@@ -186,7 +190,7 @@ class GradleModelLoader(private val buildRoot: Path, private val progress: Progr
         val root = buildRoot.toRealPath()
         val units = ArrayList<UnitModel>()
         val unitIds = included.flatMap { p -> p.units.map { unitId(p.projectPath, it.sourceSet) } }.toSortedSet()
-        val links = ProjectLinks(projects)
+        val links = ProjectLinks(projects, included.map { it.projectPath }.toSet())
         for (project in included.sortedBy { it.projectPath }) {
             val buildDir = Path.of(project.buildDir)
             for (raw in project.units.sortedBy { it.sourceSet }) {
@@ -194,6 +198,7 @@ class GradleModelLoader(private val buildRoot: Path, private val progress: Progr
                 val (generated, handWritten) = kotlinDirs.partition { it.startsWith(buildDir) }
                 val kotlinRoots = handWritten.map { rel(root, it) }.sorted()
                 val kotlinRootSet = kotlinRoots.toSet()
+                val generatedRoots = generated.map { rel(root, it) }.sorted()
                 units += UnitModel(
                     id = unitId(project.projectPath, raw.sourceSet),
                     projectPath = project.projectPath,
@@ -205,7 +210,7 @@ class GradleModelLoader(private val buildRoot: Path, private val progress: Progr
                         rel(root, Path.of(it))
                     }.filter { it !in kotlinRootSet }.sorted(),
                     resourceRoots = raw.resourceDirs.map { rel(root, Path.of(it)) }.sorted(),
-                    generatedRoots = generated.map { rel(root, it) }.sorted(),
+                    generatedRoots = generatedRoots,
                     classpath = links.classpath(project.projectPath, raw),
                     dependencies = raw.dependencies.filter { it in unitIds }.sorted(),
                     friends = (raw.friends + links.friends(project.projectPath, raw)).filter {
@@ -221,6 +226,8 @@ class GradleModelLoader(private val buildRoot: Path, private val progress: Progr
                     mainClasses = raw.mainClasses.sorted(),
                     referencedNames = raw.referencedNames.sorted(),
                     inactiveRoots = raw.inactiveDirs.map { rel(root, Path.of(it)) }.sorted(),
+                    commonRoots = raw.commonDirs.map { rel(root, Path.of(it)) }
+                        .filter { it in kotlinRootSet || it in generatedRoots }.sorted(),
                 )
             }
         }
@@ -239,14 +246,34 @@ class GradleModelLoader(private val buildRoot: Path, private val progress: Progr
         val marked = units.map { if (it.id in testSupport) it.copy(isTest = true) else it }
         val kotlinVersion = included.mapNotNull { it.kotlinVersion }.toSortedSet().lastOrNull()
         val excludedPaths = projects.map { it.projectPath }.filter { p -> exclude.any { matchesModule(p, it) } }
+        val usedByExcluded = dependencyClosure(
+            projects.filter { it.projectPath in excludedPaths }.flatMap { p -> p.units.flatMap { it.dependencies } },
+            units,
+        )
 
         val jdkHome = included.filter { it.jdkHome != null }.maxByOrNull { it.jdkVersion ?: 0 }?.jdkHome
         return LoadedModel(
             ProjectModel(root.toString(), kotlinVersion, marked),
             excludedPaths,
+            usedByExcluded.toList(),
             testSupport.toList(),
             jdkHome,
         )
+    }
+
+    /** [start] and every unit they depend on, transitively, among [units]. */
+    private fun dependencyClosure(start: List<String>, units: List<UnitModel>): SortedSet<String> {
+        val byId = units.associateBy { it.id }
+        val closure = TreeSet<String>()
+        val work = ArrayDeque(start.filter { it in byId })
+        while (work.isNotEmpty()) {
+            val id = work.removeFirst()
+            if (closure.add(id)) {
+                work += byId.getValue(id).dependencies
+            }
+        }
+
+        return closure
     }
 
     /**
@@ -349,7 +376,7 @@ class GradleModelLoader(private val buildRoot: Path, private val progress: Progr
  * What joins the projects of a build, which each project's model leaves out: a project reads only
  * itself under isolated projects. [projects] are all of them, modules left out by `--exclude` included.
  */
-private class ProjectLinks(projects: List<RawProject>) {
+private class ProjectLinks(projects: List<RawProject>, private val analyzed: Set<String>) {
     /** Project path -> its build directory with a trailing separator, in project path order. */
     private val buildDirs =
         projects.sortedBy { it.projectPath }.associate { it.projectPath to it.buildDir + File.separator }
@@ -358,7 +385,7 @@ private class ProjectLinks(projects: List<RawProject>) {
 
     /**
      * The compiler's classpath: platform and R classes on Android, the classes of the modules kotachi
-     * does not read from source (Kotlin Multiplatform), libraries, then direct entries.
+     * does not read from source (other Kotlin targets, modules left out), libraries, then direct entries.
      */
     fun classpath(projectPath: String, unit: RawUnit): List<String> {
         // Only Android units have R classes, and they also see those of the Android modules they depend on.
@@ -368,7 +395,8 @@ private class ProjectLinks(projects: List<RawProject>) {
             unit.projectVariants.map { it.project }.distinct().filter { it != projectPath }.mapNotNull { rJars[it] }
         }
         val direct = unit.directClasspath.filter { path -> buildDirs.values.none { path.startsWith(it) } }
-        val modules = unit.projectVariants.flatMap { artifacts[it.project]?.get(it.variant).orEmpty() }.distinct()
+        val modules = unit.projectVariants.filter { it.project !in analyzed }
+            .flatMap { artifacts[it.project]?.get(it.variant).orEmpty() }.distinct()
         return unit.bootClasspath + unit.rJars.orEmpty() + dependencyRs + modules + unit.classpath + direct
     }
 

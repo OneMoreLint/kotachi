@@ -6,7 +6,7 @@ import kotlinx.serialization.Serializable
  * Bumped on every change to the shape or meaning of [ProgramFacts]. Facts with another
  * version are never read: they come from another kotachi and are treated as absent.
  */
-const val FACTS_FORMAT_VERSION = 11
+const val FACTS_FORMAT_VERSION = 12
 
 /**
  * Everything the rules know about a program, extracted in one run from one build model.
@@ -115,7 +115,7 @@ data class Decl(
      * custom-getter, custom-setter, ...
      */
     val flags: List<String> = emptyList(),
-    /** Resolved class names of the annotations on this declaration. */
+    /** Resolved class names of the annotations on this declaration, opt-in and DSL markers left out. */
     val annotations: List<String> = emptyList(),
     /** Members this one overrides directly: project keys or `ext|...`. */
     val overrides: List<String> = emptyList(),

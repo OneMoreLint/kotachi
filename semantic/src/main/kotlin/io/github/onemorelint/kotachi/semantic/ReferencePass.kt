@@ -81,12 +81,13 @@ internal class ReferencePass(private val walker: FileWalker, private val frameBu
                         }
 
                         is KtStringTemplateExpression -> {
-                            if (!element.hasInterpolation()) {
-                                val text = element.entries.joinToString("") { it.text }
-                                if (DOTTED_NAME.matches(text)) {
-                                    walker.stringNames += text.replace('$', '.')
-                                }
+                            val text = element.entries.joinToString("") { it.text }
+                            if (!element.hasInterpolation() && DOTTED_NAME.matches(text)) {
+                                walker.stringNames += text.replace('$', '.')
                             }
+
+                            // Source code a test compiles (an annotation processor's test): what it imports.
+                            SOURCE_IMPORT.findAll(text).forEach { walker.stringNames += it.groupValues[1] }
 
                             reference(element, scope, null)
                         }

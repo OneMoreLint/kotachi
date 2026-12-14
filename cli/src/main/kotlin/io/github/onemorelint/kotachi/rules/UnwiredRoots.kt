@@ -135,7 +135,7 @@ internal class Roots(val program: Program) {
 
     private fun apiReason(decl: Decl): String? = when {
         program.units[decl.unit]?.isLibrary == true -> "public API of a published module"
-        program.openWorld -> "public API used by excluded modules"
+        decl.unit in program.usedByExcluded -> "public API used by excluded modules"
         else -> null
     }
 

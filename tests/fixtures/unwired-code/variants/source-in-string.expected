@@ -1,0 +1,2 @@
+- error[unwired-code]: class `Formatter` is never used: nothing reachable from an entry point refers to it (with 3 members)
++ error[unwired-code]: function `Formatter.formatAll` and 1 more declaration are never used: only dead code refers to them

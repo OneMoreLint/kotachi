@@ -1,0 +1,3 @@
+# `:legacy` is left out. It depends on `:shared`, so the public API of `:shared` may be used there;
+# it does not depend on `:core`, so dead public code in `:core` is still reported.
+exclude = [":legacy"]

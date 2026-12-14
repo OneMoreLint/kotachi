@@ -1,0 +1,1 @@
++ error[blocking-in-async]: suspend function `countLines` calls blocking function `kotlin.io.readText`

@@ -60,6 +60,9 @@ Kotlin/JVM and Android Gradle builds whose Kotlin is 2.2 or newer; Java modules 
 read so that Kotlin code using them resolves. Android builds need the Android SDK (`ANDROID_HOME`), as
 they do for Gradle itself. In an Android module kotachi analyzes one variant, the first debug one by name.
 The other flavors and build types are scanned for names, so code only they use is not reported.
+A Kotlin Multiplatform module is analyzed through its JVM target (`jvm()`): its common and JVM sources,
+with `expect` and `actual` paired as in the build. The other targets' sources (iOS, JS, Android) are
+scanned for names the same way. A multiplatform module without a JVM target is left out with `--exclude`.
 
 ### Gradle plugin (recommended)
 
@@ -284,7 +287,7 @@ usage: kotachi check [<options>] [<path>]
 | `--format` | `text`, `json`, `sarif` | `text` | `json` has a schema version, counts, a ready `suppress` comment and docs links; `sarif` is SARIF 2.1.0 for GitHub code scanning |
 | `--profile` | `slop`, `architecture`, `experimental`, `all` | `all` | Which rules run |
 | `--only` / `--ignore` | comma-separated rules | none | Run exactly these rules / skip these rules |
-| `--exclude` | comma-separated Gradle paths | none | Leave projects out; their public API then counts as used |
+| `--exclude` | comma-separated Gradle paths | none | Leave projects out; the public API of the modules they depend on then counts as used |
 | `--color` | `auto`, `always`, `never` | `auto` | `auto` colors only a TTY and respects [`NO_COLOR`](https://no-color.org/) |
 | `--baseline` | file | none | Hide findings recorded in the baseline (by rule and declaration, not by line) |
 | `--write-baseline` | file | none | Record current findings, sorted, and exit 0 |

@@ -1,0 +1,14 @@
+An opt-in marker restricts who may call a declaration; it does not make anything call it.
+
+--- core/src/main/kotlin/demo/core/Experimental.kt
++++
+package demo.core
+
+@RequiresOptIn
+annotation class ExperimentalTablesApi
+
+@ExperimentalTablesApi
+fun previewTable(): String = "preview"
+
+@OptIn(ExperimentalTablesApi::class)
+fun usesTheMarkerOnly(): Boolean = ExperimentalTablesApi::class.simpleName != null

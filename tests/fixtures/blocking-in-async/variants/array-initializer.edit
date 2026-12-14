@@ -1,0 +1,9 @@
+An array constructor runs its initializer in place, like an inline function.
+
+--- src/main/kotlin/demo/Sizes.kt
++++
+package demo
+
+import java.io.File
+
+suspend fun sizes(paths: List<String>): LongArray = LongArray(paths.size) { File(paths[it]).readText().length.toLong() }

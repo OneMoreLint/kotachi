@@ -6,6 +6,26 @@ All notable changes to `kotachi` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Kotlin Multiplatform modules with a JVM target: kotachi analyzes the common and JVM sources of the JVM
+  target, pairs `expect` with `actual`, and scans the other targets' sources for names, so code only iOS
+  or JS uses is not reported. Before, any multiplatform module had to be left out with `--exclude`.
+
+### Fixed
+
+- `blocking-in-async` finds blocking calls in a local function (`suspend fun read() = file.readText()`
+  inside another function) and in an array initializer (`LongArray(n) { … }`), which run in place.
+- `unwired-code` no longer keeps a declaration alive for `@Composable`, `@Stable` or another annotation of
+  Compose's runtime, for `@SuppressLint`, or for an opt-in or DSL marker (`@ExperimentalMaterial3Api`):
+  none of them makes anything call the declaration. A dead composable is reported now; `@Preview` still
+  keeps one alive.
+- `unwired-code` with `--exclude`: only the public API of the modules an excluded module depends on
+  counts as used. Before, excluding any module, even a vendored library that uses nothing of the
+  project, kept the public API of every module alive.
+- `unwired-code` counts the imports of source code held in a string, which an annotation processor's
+  test compiles, as uses: the annotations such a test applies are not reported.
+
 ## [0.4.0] - 2026-12-13
 
 ### Changed

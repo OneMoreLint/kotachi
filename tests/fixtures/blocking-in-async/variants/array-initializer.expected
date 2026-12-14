@@ -1,0 +1,1 @@
++ error[blocking-in-async]: suspend function `sizes` calls blocking function `kotlin.io.readText`

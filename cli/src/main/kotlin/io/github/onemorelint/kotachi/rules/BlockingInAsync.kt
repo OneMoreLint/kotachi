@@ -198,6 +198,9 @@ object BlockingInAsync : Rule {
         fun context(ref: Ref): Context {
             for (frame in ref.frames) {
                 when {
+                    // A local function runs where the code around it calls it.
+                    frame.kind == "local-fun" -> continue
+
                     frame.kind != "lambda" -> return Context.Elsewhere
 
                     frame.inline -> continue

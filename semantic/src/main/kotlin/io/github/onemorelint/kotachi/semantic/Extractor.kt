@@ -16,6 +16,7 @@ import org.jetbrains.kotlin.analysis.api.session.analyze
 import org.jetbrains.kotlin.analysis.api.standalone.base.declarations.KotlinStandaloneFirCompilerPluginsProvider
 import org.jetbrains.kotlin.analysis.api.standalone.buildStandaloneAnalysisAPISession
 import org.jetbrains.kotlin.analysis.api.types.KaType
+import org.jetbrains.kotlin.analysis.project.structure.builder.KtSourceModuleBuilder
 import org.jetbrains.kotlin.analysis.project.structure.builder.buildKtLibraryModule
 import org.jetbrains.kotlin.analysis.project.structure.builder.buildKtSdkModule
 import org.jetbrains.kotlin.analysis.project.structure.builder.buildKtSourceModule
@@ -108,6 +109,9 @@ private val COMPILER_PLUGINS = mapOf(
         ),
 )
 
+/** Name suffix of the module that holds a multiplatform compilation's common source sets. */
+private const val COMMON_SUFFIX = "#common"
+
 /** Top-level packages of the platform, whose classes a source set may only stand in for. */
 private val PLATFORM_PACKAGES = listOf("android", "java", "javax")
 
@@ -163,7 +167,8 @@ class Extractor(private val model: ProjectModel, private val jdkHome: Path) {
                     platform = defaultPlatform
                     libraryName = "jdk"
                 }
-                val modules = TreeMap<String, KaSourceModule>()
+                // Each unit's modules: its own, and for a multiplatform compilation the common one it refines.
+                val modules = TreeMap<String, List<KaSourceModule>>()
                 val libraries = TreeMap<String, KaLibraryModule>()
                 for (unit in dependencyOrder()) {
                     val target = jvmTarget(unit)
@@ -177,23 +182,37 @@ class Extractor(private val model: ProjectModel, private val jdkHome: Path) {
                             libraryName = "classpath of ${unit.id}"
                         }
                     }
-                    val module = buildKtSourceModule {
-                        sourceRoots(unit).forEach { addSourceRoot(it) }
+
+                    fun KtSourceModuleBuilder.configure(name: String) {
                         platform = unitPlatform
-                        moduleName = unit.id
+                        moduleName = name
                         languageVersionSettings = languageSettings(unit, notes)
                         addRegularDependency(jdk)
                         addRegularDependency(library)
                         for (dep in (unit.dependencies + unit.friends).toSortedSet()) {
-                            modules[dep]?.let { addRegularDependency(it) }
+                            modules[dep].orEmpty().forEach { addRegularDependency(it) }
                         }
 
                         for (friend in unit.friends.sorted()) {
-                            modules[friend]?.let { addFriendDependency(it) }
+                            modules[friend].orEmpty().forEach { addFriendDependency(it) }
                         }
                     }
-                    modules[unit.id] = module
-                    addModule(module)
+
+                    // Multiplatform: the common source sets the compilation refines, with their `expect`s.
+                    val commonRoots = unit.commonRoots.map { root.resolve(it).normalize() }.filter { it.isDirectory() }
+                    val common = commonRoots.takeIf { it.isNotEmpty() }?.let { roots ->
+                        buildKtSourceModule {
+                            roots.forEach { addSourceRoot(it) }
+                            configure(unit.id + COMMON_SUFFIX)
+                        }
+                    }
+                    val module = buildKtSourceModule {
+                        sourceRoots(unit).filter { it !in commonRoots }.forEach { addSourceRoot(it) }
+                        configure(unit.id)
+                        common?.let { addDependsOnDependency(it) }
+                    }
+                    modules[unit.id] = listOfNotNull(module, common)
+                    modules.getValue(unit.id).forEach { addModule(it) }
                 }
             }
         }
@@ -206,7 +225,8 @@ class Extractor(private val model: ProjectModel, private val jdkHome: Path) {
                 .filterIsInstance<KtFile>()
                 .filter { claimed.add(relPath(root, it)) }
                 .sortedBy { relPath(root, it) }
-            filesByUnit[module.name] = files
+            val unit = module.name.removeSuffix(COMMON_SUFFIX)
+            filesByUnit[unit] = (filesByUnit[unit].orEmpty() + files).sortedBy { relPath(root, it) }
         }
 
         return filesByUnit

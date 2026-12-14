@@ -38,6 +38,12 @@ import org.jetbrains.kotlin.psi.KtSimpleNameExpression
 import org.jetbrains.kotlin.psi.KtValueArgument
 import org.jetbrains.kotlin.psi.KtValueArgumentList
 
+/** Array classes whose constructor runs its initializer lambda in place. */
+private val ARRAY_CLASSES = setOf(
+    "kotlin.Array", "kotlin.BooleanArray", "kotlin.ByteArray", "kotlin.CharArray", "kotlin.ShortArray",
+    "kotlin.IntArray", "kotlin.LongArray", "kotlin.FloatArray", "kotlin.DoubleArray",
+)
+
 /** Resolves symbol keys and builds enclosing lambda/local/object [Frame] chains. */
 internal class FrameBuilder(private val walker: FileWalker) {
     private val dispatchers = DispatcherResolver(this)
@@ -87,10 +93,12 @@ internal class FrameBuilder(private val walker: FileWalker) {
         val resolved = call.resolveToCall()?.successfulFunctionCallOrNull()
         val callee = resolved?.symbol
         val calleeId = callee?.let { targetOf(it)?.first }
-        // An inline function runs the lambda in place, unless the parameter opts out.
+        // An inline function runs the lambda in place, unless the parameter opts out; so do the array
+        // constructors that take an initializer (`LongArray(n) { … }`).
         val parameter = resolved?.valueArgumentMapping?.get(function)?.symbol
-        val inline = (callee as? KaNamedFunctionSymbol)?.isInline == true &&
-            parameter != null && !parameter.isNoinline
+        val inlineCallee = (callee as? KaNamedFunctionSymbol)?.isInline == true ||
+            (callee as? KaConstructorSymbol)?.containingClassId?.asFqNameString() in ARRAY_CLASSES
+        val inline = inlineCallee && parameter != null && !parameter.isNoinline
 
         return Frame(
             kind = "lambda",

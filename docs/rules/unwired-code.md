@@ -28,11 +28,13 @@ error[unwired-code]: function `isEven` and 1 more declaration are never used: on
 
 - `main` functions and the Gradle `application` main class;
 - the public API of published modules (`maven-publish`, `java-gradle-plugin`, vanniktech
-  publish, plugin-publish, or explicit API mode), and of every module when some are left out
-  with `--exclude`;
-- declarations with a framework annotation (anything outside Kotlin's, the JDK's and the
-  common nullness/visibility annotation packages, plus `@PostConstruct`, `@PreDestroy` and
-  `@Resource`), and properties of such classes. Three kinds of annotation do not count:
+  publish, plugin-publish, or explicit API mode), and of every module that a module left out with
+  `--exclude` depends on, directly or through other modules;
+- declarations with a framework annotation (anything outside Kotlin's, the JDK's, Compose's runtime
+  (`@Composable`, `@Stable`), Android's `android.annotation` and the common nullness/visibility
+  annotation packages, plus `@PostConstruct`, `@PreDestroy` and `@Resource`), and properties of such
+  classes. Opt-in markers (`@ExperimentalMaterial3Api`, any annotation marked `@RequiresOptIn`) and
+  DSL markers never count. Three more kinds of annotation do not count:
   - an annotation the project declares itself, that is not meta-annotated by a framework and
     that no code, Java or resource names except to annotate: nothing can act on it;
   - a codec request (`@Serializable`, Moshi's `@JsonClass`, Kora's `@Json`) on a class without
@@ -43,7 +45,8 @@ error[unwired-code]: function `isEven` and 1 more declaration are never used: on
     which create the class themselves, are the exception;
 - names that appear in the code of Java sources (not their comments; protocol buffer and gRPC
   stubs are skipped), in resources (`META-INF/services`, Spring and other configuration), or in
-  Kotlin string literals (`Class.forName("…")`). An override is not kept alive by its name: it
+  Kotlin string literals (`Class.forName("…")`, and the imports of source code a test compiles from
+  a string, as annotation processor tests do). An override is not kept alive by its name: it
   lives with its class;
 - Android: classes named in the module's manifests (`android:name`, `backupAgent`,
   `targetActivity`, …) and the instrumentation runner; names in the source sets of the flavors

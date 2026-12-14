@@ -1,0 +1,30 @@
+error[unwired-code]: function `farewell` is never used: nothing reachable from an entry point refers to it
+ --> shared/src/commonMain/kotlin/demo/shared/Platform.kt:8:5
+  |
+8 | fun farewell(): String = "bye"
+  |     ^^^^^^^^
+   = evidence: entry points considered: main function `main` at app/src/main/kotlin/demo/app/Main.kt:6:5; named in Java sources or another build variant: 4 declarations, first `iosOnlyHelper` at shared/src/commonMain/kotlin/demo/shared/Platform.kt:11:5
+   = fix: delete function `farewell`, or wire it in from production code
+   = legit if: code kotachi cannot see calls it (reflection, a framework, another build); then add `// kotachi-ignore[unwired-code]: <who calls it>` above it
+
+error[unwired-code]: function `internalTestedOnly` is only referenced from tests (1 reference)
+  --> shared/src/commonMain/kotlin/demo/shared/Platform.kt:17:14
+   |
+17 | internal fun internalTestedOnly(): Int = 2
+   |              ^^^^^^^^^^^^^^^^^^
+   = evidence: no production code reachable from an entry point refers to it
+   = evidence: test references: shared/src/commonTest/kotlin/demo/shared/CommonTest.kt:9:25
+   = fix: move function `internalTestedOnly` into the test source set next to the tests that use it, or use it from production code
+   = legit if: it is a deliberate test seam; then annotate it `@VisibleForTesting`
+
+error[unwired-code]: function `testedOnly` is only referenced from tests (1 reference)
+  --> shared/src/commonMain/kotlin/demo/shared/Platform.kt:14:5
+   |
+14 | fun testedOnly(): Int = 1
+   |     ^^^^^^^^^^
+   = evidence: no production code reachable from an entry point refers to it
+   = evidence: test references: shared/src/jvmTest/kotlin/demo/shared/PlatformTest.kt:9:25
+   = fix: move function `testedOnly` into the test source set next to the tests that use it, or use it from production code
+   = legit if: it is a deliberate test seam; then annotate it `@VisibleForTesting`
+
+3 findings in 1 file

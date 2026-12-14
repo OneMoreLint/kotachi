@@ -1,0 +1,15 @@
+A test that compiles source code (an annotation processor's test) uses what that source imports.
+
+--- core/src/test/kotlin/demo/core/CompileTest.kt
++++
+package demo.core
+
+class CompileTest {
+    val source = """
+        package sample
+
+        import demo.core.Formatter
+
+        val formatter = Formatter()
+    """
+}

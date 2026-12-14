@@ -1,0 +1,12 @@
+Compose calls a `@Composable` function only from another composable: the annotation alone keeps nothing alive.
+
+--- core/src/main/kotlin/demo/core/Badge.kt
++++
+package demo.core
+
+import androidx.compose.runtime.Composable
+
+@Composable
+fun Badge(text: String) {
+    println(text)
+}

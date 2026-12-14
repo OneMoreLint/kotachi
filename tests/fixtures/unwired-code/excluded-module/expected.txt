@@ -1,0 +1,10 @@
+error[unwired-code]: function `farewell` is never used: nothing reachable from an entry point refers to it
+ --> core/src/main/kotlin/demo/core/Core.kt:6:5
+  |
+6 | fun farewell(): String = "bye"
+  |     ^^^^^^^^
+   = evidence: entry points considered: main function `main` at app/src/main/kotlin/demo/app/Main.kt:5:5; public API used by excluded modules `format` at shared/src/main/kotlin/demo/shared/Shared.kt:4:5
+   = fix: delete function `farewell`, or wire it in from production code
+   = legit if: code kotachi cannot see calls it (reflection, a framework, another build); then add `// kotachi-ignore[unwired-code]: <who calls it>` above it
+
+1 finding in 1 file

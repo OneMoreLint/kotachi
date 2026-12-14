@@ -19,8 +19,8 @@ import java.util.TreeSet
  */
 class Program(
     val facts: ProgramFacts,
-    /** Some modules were excluded from analysis: code outside the closed world may use public declarations. */
-    val openWorld: Boolean,
+    /** Units that modules excluded from analysis depend on: code outside the closed world may use their API. */
+    val usedByExcluded: Set<String> = emptySet(),
 ) {
     val units: SortedMap<String, UnitFacts> = facts.units.associateByTo(TreeMap()) { it.id }
     val files: SortedMap<String, FileFacts> = facts.files.associateByTo(TreeMap()) { it.path }
@@ -126,10 +126,11 @@ class Program(
             "kotlin.PublishedApi" in decl.annotations
 
     /**
-     * Callers kotachi cannot see may use it: public API of a published module, or of any module when some are excluded.
+     * Callers kotachi cannot see may use it: public API of a published module, or of a module an excluded one
+     * depends on.
      */
     fun isOutsideApi(decl: Decl): Boolean =
-        (units[decl.unit]?.isLibrary == true || openWorld) && isEffectivelyPublic(decl)
+        (units[decl.unit]?.isLibrary == true || decl.unit in usedByExcluded) && isEffectivelyPublic(decl)
 
     /**
      * Annotation classes declared here that nothing can act on: their own annotations are inert
@@ -196,6 +197,9 @@ private val INERT_ANNOTATION_PACKAGES = listOf(
     "edu.umd.cs.findbugs.annotations.",
     "com.google.common.annotations.",
     "kotlinx.coroutines.",
+    // Compose's own annotations (`@Composable`, `@Stable`) mark how code runs, not who calls it.
+    "androidx.compose.runtime.",
+    "android.annotation.",
 )
 
 /** Individual non-framework annotations in packages that also hold framework entry points (`@Serializable`). */
