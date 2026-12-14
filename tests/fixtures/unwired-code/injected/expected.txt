@@ -1,0 +1,11 @@
+error[unwired-code]: class `Cache` is never used: nothing reachable from an entry point refers to it (with 1 member)
+  --> src/main/kotlin/demo/Main.kt:26:7
+   |
+26 | class Cache @Inject constructor() {
+   |       ^^^^^
+   = evidence: entry points considered: main function `main` at src/main/kotlin/demo/Main.kt:33:5
+   = evidence: members of `Cache` that go with it: `size`
+   = fix: delete class `Cache` and its members, or wire it in from production code
+   = legit if: code kotachi cannot see calls it (reflection, a framework, another build); then add `// kotachi-ignore[unwired-code]: <who calls it>` above it
+
+1 finding in 1 file

@@ -23,6 +23,11 @@ All notable changes to `kotachi` are documented here. The format follows
 - `unwired-code` with `--exclude`: only the public API of the modules an excluded module depends on
   counts as used. Before, excluding any module, even a vendored library that uses nothing of the
   project, kept the public API of every module alive.
+- `unwired-code` reports dead classes in Dagger, Hilt and Guice modules: `@Inject`, `@Singleton`,
+  `@HiltViewModel` and `@AndroidEntryPoint` no longer keep a class alive there, nor do the factories
+  Dagger generates for every injectable class. A class is alive when an injection site names it.
+- `unwired-code` again keeps constructor properties alive in modules with Jackson, Gson, Moshi or
+  Firebase on the classpath: 0.4.0 never recognized those libraries.
 - `unwired-code` counts the imports of source code held in a string, which an annotation processor's
   test compiles, as uses: the annotations such a test applies are not reported.
 

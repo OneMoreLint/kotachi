@@ -18,12 +18,37 @@ private val CODEC_ANNOTATIONS = setOf(
     "ru.tinkoff.kora.json.common.annotation.Json",
 )
 
+/**
+ * Annotations that let a dependency injector create the class. Dagger, Hilt and Guice do when an injection site,
+ * which names the class, asks for it, so there they make nothing reachable; Spring and Micronaut also look beans up
+ * by type. `@Inject` on a function does: the injector calls it.
+ */
+private val INJECTION_MARKERS = setOf(
+    "javax.inject.Inject",
+    "jakarta.inject.Inject",
+    "com.google.inject.Inject",
+    "javax.inject.Singleton",
+    "jakarta.inject.Singleton",
+    "com.google.inject.Singleton",
+    "dagger.Reusable",
+    "dagger.assisted.AssistedInject",
+    "dagger.assisted.AssistedFactory",
+    "dagger.hilt.android.lifecycle.HiltViewModel",
+    // Android creates entry points from the manifest and layouts, whose names kotachi reads.
+    "dagger.hilt.android.AndroidEntryPoint",
+    "dagger.hilt.android.HiltAndroidApp",
+)
+private val INJECTION_MARKER_PACKAGES = listOf("dagger.hilt.android.scopes.", "dagger.hilt.android.qualifiers.")
+
 /** Packages of frameworks that find and create the class from its annotated members: test runners, JMH. */
 private val CREATING_FRAMEWORKS = listOf("org.junit.", "org.testng.", "kotlin.test.", "org.openjdk.jmh.", "io.kotest.")
 
+/** Injectors on a unit's classpath that create a class only for an injection site that names it. */
+private val NAMING_INJECTORS = Regex("""(dagger|guice)-\d.*\.jar""")
+
 /** Libraries on a unit's classpath that read and write the fields of any object by reflection. */
 private val REFLECTIVE_SERIALIZERS =
-    Regex("""/(jackson-databind|gson|moshi|firebase-firestore|firebase-database)-[^/]*\.jar$""")
+    Regex("""(jackson-databind|gson|moshi|firebase-firestore|firebase-database)-.*\.jar""")
 
 internal val TYPE_KINDS = setOf(
     DeclKind.CLASS,
@@ -70,6 +95,10 @@ internal class Roots(val program: Program) {
 
     private val reflectiveUnits: Set<String> = program.units.filterValues { unit ->
         unit.libraries.any { REFLECTIVE_SERIALIZERS.matches(it) }
+    }.keys
+
+    private val namingInjectorUnits: Set<String> = program.units.filterValues { unit ->
+        unit.libraries.any { NAMING_INJECTORS.matches(it) }
     }.keys
 
     init {
@@ -148,7 +177,8 @@ internal class Roots(val program: Program) {
 
     private fun hasRootAnnotation(decl: Decl): Boolean = decl.annotations.any { annotation ->
         (annotation in ROOT_ANNOTATIONS || program.isFrameworkAnnotation(annotation)) &&
-            !(annotation in CODEC_ANNOTATIONS && decl.key in nameOnly)
+            !(annotation in CODEC_ANNOTATIONS && decl.key in nameOnly) &&
+            !(isInjectionMarker(annotation) && decl.kind != DeclKind.FUN && decl.unit in namingInjectorUnits)
     }
 
     private fun inAnnotatedClass(decl: Decl): Boolean = program.ancestors(decl).any { parent ->
@@ -219,3 +249,6 @@ private fun fileFacadeName(decl: Decl): String {
         decl.pos.file.substringAfterLast('/').removeSuffix(".kt").replaceFirstChar { it.uppercase() } + "Kt"
     return listOf(pkg, facade).filter { it.isNotEmpty() }.joinToString(".")
 }
+
+private fun isInjectionMarker(annotation: String): Boolean =
+    annotation in INJECTION_MARKERS || INJECTION_MARKER_PACKAGES.any { annotation.startsWith(it) }

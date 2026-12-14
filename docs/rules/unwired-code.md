@@ -34,7 +34,12 @@ error[unwired-code]: function `isEven` and 1 more declaration are never used: on
   (`@Composable`, `@Stable`), Android's `android.annotation` and the common nullness/visibility
   annotation packages, plus `@PostConstruct`, `@PreDestroy` and `@Resource`), and properties of such
   classes. Opt-in markers (`@ExperimentalMaterial3Api`, any annotation marked `@RequiresOptIn`) and
-  DSL markers never count. Three more kinds of annotation do not count:
+  DSL markers never count. Four more kinds of annotation do not count:
+  - in a module with Dagger, Hilt or Guice on its classpath, the injection annotations (`@Inject`
+    on a class, constructor or property, `@Singleton`, `@HiltViewModel`, `@AndroidEntryPoint`, Hilt
+    scopes): the injector creates the class only for an injection site, which names it. The
+    factories Dagger and Hilt generate for every injectable class do not count as Java that names
+    it either. `@Inject` on a function does count: the injector calls it;
   - an annotation the project declares itself, that is not meta-annotated by a framework and
     that no code, Java or resource names except to annotate: nothing can act on it;
   - a codec request (`@Serializable`, Moshi's `@JsonClass`, Kora's `@Json`) on a class without
