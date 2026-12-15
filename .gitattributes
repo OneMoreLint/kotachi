@@ -3,3 +3,5 @@
 cli/src/launcher/kotachi.sh text eol=lf
 gradlew text eol=lf
 *.jar binary
+# A fix fixture that checks CRLF line ends survive kotachi fix.
+tests/fix/overwide-contract/src/main/kotlin/demo/Crlf.kt -text
