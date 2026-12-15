@@ -19,15 +19,6 @@ internal class Change(val rule: String?, val at: Pos, val label: String, val edi
 /** Fixes run in this order, so that a deletion takes the lines a smaller fix in them would change. */
 private val FIX_ORDER = listOf("unwired-code", "write-only-state", "overwide-contract")
 
-/** Compiler warnings `kotachi fix` resolves itself when making a parameter non-null brings them up. */
-private val FOLLOW_UPS = setOf(
-    "SENSELESS_COMPARISON",
-    "UNNECESSARY_SAFE_CALL",
-    "UNNECESSARY_NOT_NULL_ASSERTION",
-    "USELESS_ELVIS",
-    "USELESS_ELVIS_RIGHT_IS_NULL",
-)
-
 /** Counts in the summary line up in a column this wide. */
 private const val COUNT_WIDTH = 5
 
@@ -326,7 +317,7 @@ private class Fixer(private val session: Session, private val sources: Sources, 
             "SENSELESS_COMPARISON" -> warning.guard?.let { deleteCode(file, text, lines, it) }
             "USELESS_ELVIS", "USELESS_ELVIS_RIGHT_IS_NULL" -> deleteElvis(file, text, start, end)
             else -> null
-        }.takeIf { warning.factory in FOLLOW_UPS }
+        }
     }
 
     /** `?: fallback`, the last elvis in `[start, end)` and the space before it, to [end]. */

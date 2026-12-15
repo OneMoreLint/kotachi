@@ -4,6 +4,7 @@ import io.github.onemorelint.kotachi.rules.Autofix
 import io.github.onemorelint.kotachi.rules.Finding
 import io.github.onemorelint.kotachi.rules.Program
 import io.github.onemorelint.kotachi.semantic.Decl
+import io.github.onemorelint.kotachi.semantic.Extractor
 import io.github.onemorelint.kotachi.semantic.Pos
 import io.github.onemorelint.kotachi.semantic.RECEIVER_ARG
 import io.github.onemorelint.kotachi.semantic.RefKind
@@ -92,14 +93,7 @@ internal class Sources(private val root: Path) {
 
 /** Line starts of a text, for turning the frontend's line and column into offsets and back. */
 internal class Lines(private val text: String) {
-    private val starts: IntArray = buildList {
-        add(0)
-        text.forEachIndexed { index, c ->
-            if (c == '\n') {
-                add(index + 1)
-            }
-        }
-    }.toIntArray()
+    private val starts: IntArray = Extractor.computeLineStarts(text)
 
     fun offset(line: Int, col: Int): Int =
         (starts[(line - 1).coerceIn(0, starts.size - 1)] + col - 1).coerceIn(0, text.length)

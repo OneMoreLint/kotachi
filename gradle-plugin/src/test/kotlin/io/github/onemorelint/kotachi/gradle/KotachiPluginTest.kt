@@ -31,13 +31,7 @@ class KotachiPluginTest {
         copyFixture()
         val script = build.resolve("build.gradle.kts")
         script.writeText(script.readText() + NAMES_TASK_TYPE)
-        val runner = runner("kotachiCheck", "--only=unwired-code")
-        if (gradleVersion.isNotEmpty()) {
-            runner.withGradleVersion(gradleVersion)
-            // Gradle 8 runs on Java 24 at most, whatever JDK runs these tests.
-            val javaHome = System.getProperty("kotachi.gradle8JavaHome")
-            build.resolve("gradle.properties").writeText("org.gradle.java.home=$javaHome\n")
-        }
+        val runner = onGradle(gradleVersion, runner("kotachiCheck", "--only=unwired-code"))
 
         val result = runner.buildAndFail()
 
@@ -51,12 +45,7 @@ class KotachiPluginTest {
     @ValueSource(strings = ["", "8.14.9"])
     fun `kotachiCheck works with the configuration cache`(gradleVersion: String) {
         copyFixture()
-        val runner = runner("kotachiCheck", "--only=unwired-code", "--configuration-cache")
-        if (gradleVersion.isNotEmpty()) {
-            runner.withGradleVersion(gradleVersion)
-            val javaHome = System.getProperty("kotachi.gradle8JavaHome")
-            build.resolve("gradle.properties").writeText("org.gradle.java.home=$javaHome\n")
-        }
+        val runner = onGradle(gradleVersion, runner("kotachiCheck", "--only=unwired-code", "--configuration-cache"))
 
         val first = runner.buildAndFail()
         val second = runner.buildAndFail()
@@ -98,13 +87,11 @@ class KotachiPluginTest {
         settings.writeText(settings.readText() + SETTINGS_BLOCK)
         // As with isolated projects: once settings use the injected plugin, the Kotlin Gradle plugin's
         // usage statistics fail to load from the configuration cache under TestKit.
-        val properties = StringBuilder("kotlin.internal.collectFUSMetrics=false\n")
-        val runner = runner("kotachiCheck", "--configuration-cache")
-        if (gradleVersion.isNotEmpty()) {
-            runner.withGradleVersion(gradleVersion)
-            properties.append("org.gradle.java.home=${System.getProperty("kotachi.gradle8JavaHome")}\n")
-        }
-        build.resolve("gradle.properties").writeText(properties)
+        val runner = onGradle(
+            gradleVersion,
+            runner("kotachiCheck", "--configuration-cache"),
+            properties = "kotlin.internal.collectFUSMetrics=false\n",
+        )
 
         val result = runner.buildAndFail()
 
@@ -188,6 +175,20 @@ class KotachiPluginTest {
         .withProjectDir(build.toFile())
         .withPluginClasspath()
         .withArguments(*args, "-Pkotachi.home=${System.getProperty("kotachi.home")}")
+
+    /** [runner] on [gradleVersion] (empty: the Gradle that builds kotachi), with [properties] in the build. */
+    private fun onGradle(gradleVersion: String, runner: GradleRunner, properties: String = ""): GradleRunner {
+        var text = properties
+        if (gradleVersion.isNotEmpty()) {
+            runner.withGradleVersion(gradleVersion)
+            // Gradle 8 runs on Java 24 at most, whatever JDK runs these tests.
+            text += "org.gradle.java.home=${System.getProperty("kotachi.gradle8JavaHome")}\n"
+        }
+        if (text.isNotEmpty()) {
+            build.resolve("gradle.properties").writeText(text)
+        }
+        return runner
+    }
 
     /** The fixture with the plugin applied in its settings. */
     private fun copyFixture() {

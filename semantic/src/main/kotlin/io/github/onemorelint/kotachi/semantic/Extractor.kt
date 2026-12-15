@@ -164,23 +164,18 @@ class Extractor(private val model: ProjectModel, private val jdkHome: Path) {
                 "code that depends on them may not resolve"
         }
 
+        return withWalker(notes) { it.run() }
+    }
+
+    /** Compiles the program and reports its errors and [NULL_WARNINGS], extracting no facts. */
+    fun diagnose(): Diagnosis = withWalker(ArrayList()) { it.diagnose() }
+
+    private fun <R> withWalker(notes: MutableList<String>, action: (FileWalker) -> R): R {
         val disposable = Disposer.newDisposable("kotachi")
         try {
             val session = buildSession(disposable, notes)
             val filesByUnit = collectFilesByUnit(session.modulesWithFiles)
-            return FileWalker(root, model, unitById, filesByUnit, notes).run()
-        } finally {
-            Disposer.dispose(disposable)
-        }
-    }
-
-    /** Compiles the program and reports its errors and [NULL_WARNINGS], extracting no facts. */
-    fun diagnose(): Diagnosis {
-        val disposable = Disposer.newDisposable("kotachi")
-        try {
-            val session = buildSession(disposable, ArrayList())
-            val filesByUnit = collectFilesByUnit(session.modulesWithFiles)
-            return FileWalker(root, model, unitById, filesByUnit, ArrayList()).diagnose()
+            return action(FileWalker(root, model, unitById, filesByUnit, notes))
         } finally {
             Disposer.dispose(disposable)
         }
@@ -534,10 +529,6 @@ internal class FileWalker(
     }
 
     fun diagnose(): Diagnosis {
-        for ((unitId, files) in filesByUnit) {
-            files.forEach { unitOfFile[it] = unitId }
-        }
-
         val (errors, warnings) = collectDiagnostics()
         return Diagnosis(errors.sortedBy { it.pos }, warnings)
     }
@@ -551,17 +542,20 @@ internal class FileWalker(
         for (file in allFiles()) {
             inSession(file) {
                 for (diagnostic in file.collectDiagnostics(KaDiagnosticCheckerFilter.ONLY_COMMON_CHECKERS)) {
-                    val range = diagnostic.textRanges.firstOrNull() ?: diagnostic.psi.textRange
-                    val at = pos(file, range.startOffset, range.endOffset)
+                    fun at(): Pos {
+                        val range = diagnostic.textRanges.firstOrNull() ?: diagnostic.psi.textRange
+                        return pos(file, range.startOffset, range.endOffset)
+                    }
+
                     when {
                         diagnostic.severity != KaSeverity.ERROR -> if (diagnostic.factoryName in NULL_WARNINGS) {
                             val guard = deadGuard(diagnostic.psi)?.let { pos(it) }
-                            warnings += NullWarning(at, diagnostic.factoryName, guard)
+                            warnings += NullWarning(at(), diagnostic.factoryName, guard)
                         }
 
                         diagnostic.factoryName in RESOLUTION_NEUTRAL_ERRORS -> neutralErrors++
 
-                        else -> errors += CompilerError(at, diagnostic.defaultMessage)
+                        else -> errors += CompilerError(at(), diagnostic.defaultMessage)
                     }
                 }
             }

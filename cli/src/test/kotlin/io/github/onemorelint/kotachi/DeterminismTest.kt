@@ -28,7 +28,7 @@ class DeterminismTest {
             val done = analysis as? Analysis.Done ?: fail((analysis as Analysis.Failed).report)
             val outcome = Outcome(done.triaged.active, done.triaged.suppressed, 0, done.triaged.notes)
             Triple(
-                json.encodeToString(ProgramFacts.serializer(), done.facts),
+                json.encodeToString(ProgramFacts.serializer(), done.program.facts),
                 JsonRenderer.render(outcome),
                 TextRenderer(SourceCache(run.dir), color = false).render(outcome),
             )

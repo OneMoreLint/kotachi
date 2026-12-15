@@ -149,7 +149,6 @@ fun check(options: Options, out: PrintStream, err: PrintStream = System.err): In
 sealed interface Analysis {
     /** [warnings] are the compiler's [NULL_WARNINGS], for `kotachi fix` to tell its own from those already there. */
     data class Done(
-        val facts: ProgramFacts,
         val program: Program,
         val triaged: Triaged,
         val warnings: List<NullWarning>,
@@ -203,8 +202,7 @@ fun analyze(
             return Analysis.Failed(report.toString())
         }
     }
-    val facts = extracted.facts
-    val program = Program(facts, loaded.usedByExcluded.toSortedSet())
+    val program = Program(extracted.facts, loaded.usedByExcluded.toSortedSet())
     val excludedPaths = config.excludePaths.map { Config.compileGlob(it) }
     progress.say("running ${plural(selected.size, "rule")}")
     val raw = selected
@@ -213,7 +211,7 @@ fun analyze(
         .sortedWith(FINDING_ORDER)
 
     val triaged = InlineSuppressions(program, selected.toSet()).apply(raw)
-    return Analysis.Done(facts, program, triaged, extracted.warnings)
+    return Analysis.Done(program, triaged, extracted.warnings)
 }
 
 /** The class library the build compiles against: its Java toolchain, else the JDK kotachi runs on. */
