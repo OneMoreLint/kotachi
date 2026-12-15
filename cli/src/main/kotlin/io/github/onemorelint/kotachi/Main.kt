@@ -9,6 +9,7 @@ import io.github.onemorelint.kotachi.rules.ruleCalled
 import io.github.onemorelint.kotachi.rules.ruleNamed
 import io.github.onemorelint.kotachi.semantic.ExtractionResult
 import io.github.onemorelint.kotachi.semantic.Extractor
+import io.github.onemorelint.kotachi.semantic.NullWarning
 import io.github.onemorelint.kotachi.semantic.ProgramFacts
 import io.github.onemorelint.kotachi.semantic.ProjectModel
 import java.io.FileDescriptor
@@ -71,17 +72,31 @@ data class Options(
     val settings: Config? = null,
 )
 
-fun check(options: Options, out: PrintStream, err: PrintStream = System.err): Int {
-    if (options.baseline != null && options.writeBaseline != null) {
-        throw ToolError("--baseline and --write-baseline cannot be used together")
-    }
+/** What `check` and `fix` set up before the analysis: the build, its settings and the rules to run. */
+class Session(
+    val config: Config,
+    val selected: List<String>,
+    /** Fingerprints of the findings the baseline hides. */
+    val accepted: Set<String>,
+    val loaded: LoadedModel,
+    val progress: Progress,
+) {
+    val root: Path get() = Path.of(loaded.model.root)
 
+    fun analyze(err: PrintStream): Analysis {
+        progress.say("analyzing ${plural(loaded.model.units.size, "source set")}")
+        return analyze(loaded, config, selected, progress, err)
+    }
+}
+
+fun openSession(options: Options, err: PrintStream, beforeLoad: (Path) -> Unit = {}): Session {
     val progress = Progress.fromEnvironment()
     val root = GradleModelLoader.findBuildRoot(options.path)
     val config = Config.resolve(root, options.settings)
     val selected = selectRules(options, config)
     val accepted = options.baseline?.let { Baseline.read(it) }.orEmpty()
     val exclude = options.exclude ?: config.exclude.orEmpty()
+    beforeLoad(root)
     val loaded = GradleModelLoader(root, progress).load(exclude, options.model)
     requireJdk()
     for (unit in loaded.testSupport) {
@@ -90,8 +105,16 @@ fun check(options: Options, out: PrintStream, err: PrintStream = System.err): In
         )
     }
 
-    progress.say("analyzing ${plural(loaded.model.units.size, "source set")}")
-    val triaged = when (val analysis = analyze(loaded, config, selected, progress, err)) {
+    return Session(config, selected, accepted, loaded, progress)
+}
+
+fun check(options: Options, out: PrintStream, err: PrintStream = System.err): Int {
+    if (options.baseline != null && options.writeBaseline != null) {
+        throw ToolError("--baseline and --write-baseline cannot be used together")
+    }
+
+    val session = openSession(options, err)
+    val triaged = when (val analysis = session.analyze(err)) {
         is Analysis.Failed -> {
             err.print(analysis.report)
             return EXIT_ERROR
@@ -106,7 +129,7 @@ fun check(options: Options, out: PrintStream, err: PrintStream = System.err): In
         return EXIT_CLEAN
     }
 
-    val active = triaged.active.filter { it.fingerprint !in accepted }
+    val active = triaged.active.filter { it.fingerprint !in session.accepted }
     val outcome = Outcome(
         findings = active,
         suppressed = triaged.suppressed,
@@ -116,7 +139,7 @@ fun check(options: Options, out: PrintStream, err: PrintStream = System.err): In
     val text = when (options.format) {
         "json" -> JsonRenderer.render(outcome)
         "sarif" -> SarifRenderer.render(outcome)
-        else -> TextRenderer(SourceCache(Path.of(loaded.model.root)), useColor(options.color)).render(outcome)
+        else -> TextRenderer(SourceCache(session.root), useColor(options.color), fixCommand(options)).render(outcome)
     }
     out.print(text)
 
@@ -124,7 +147,13 @@ fun check(options: Options, out: PrintStream, err: PrintStream = System.err): In
 }
 
 sealed interface Analysis {
-    data class Done(val facts: ProgramFacts, val triaged: Triaged) : Analysis
+    /** [warnings] are the compiler's [NULL_WARNINGS], for `kotachi fix` to tell its own from those already there. */
+    data class Done(
+        val facts: ProgramFacts,
+        val program: Program,
+        val triaged: Triaged,
+        val warnings: List<NullWarning>,
+    ) : Analysis
 
     /** The project does not analyze cleanly; [report] is what goes to stderr. */
     data class Failed(val report: String) : Analysis
@@ -138,20 +167,18 @@ fun analyze(
     progress: Progress,
     err: PrintStream = System.err,
 ): Analysis {
-    // The class library the build compiles against: its Java toolchain, else the JDK kotachi runs on.
-    val jdk = Path.of(loaded.jdkHome ?: System.getProperty("java.home"))
     // For kotachi's own development: the build model every unit is analyzed with (see AGENTS.md).
     System.getenv("KOTACHI_DUMP_MODEL")?.takeIf { it.isNotBlank() }?.let { file ->
         Files.writeString(Path.of(file), PRETTY.encodeToString(ProjectModel.serializer(), loaded.model) + "\n")
     }
-    val facts = when (val result = Extractor(loaded.model, jdk).extract()) {
+    val extracted = when (val result = Extractor(loaded.model, jdkOf(loaded)).extract()) {
         is ExtractionResult.Ok -> {
             for (note in result.notes) err.println("note: $note")
             // For kotachi's own development: the facts every rule sees (see AGENTS.md).
             System.getenv("KOTACHI_DUMP_FACTS")?.takeIf { it.isNotBlank() }?.let { file ->
                 Files.writeString(Path.of(file), PRETTY.encodeToString(ProgramFacts.serializer(), result.facts) + "\n")
             }
-            result.facts
+            result
         }
 
         is ExtractionResult.Failed -> {
@@ -176,6 +203,7 @@ fun analyze(
             return Analysis.Failed(report.toString())
         }
     }
+    val facts = extracted.facts
     val program = Program(facts, loaded.usedByExcluded.toSortedSet())
     val excludedPaths = config.excludePaths.map { Config.compileGlob(it) }
     progress.say("running ${plural(selected.size, "rule")}")
@@ -184,10 +212,17 @@ fun analyze(
         .filter { finding -> excludedPaths.none { matcher -> matcher.matches(Path.of(finding.pos.file)) } }
         .sortedWith(FINDING_ORDER)
 
-    return Analysis.Done(facts, InlineSuppressions(program, selected.toSet()).apply(raw))
+    val triaged = InlineSuppressions(program, selected.toSet()).apply(raw)
+    return Analysis.Done(facts, program, triaged, extracted.warnings)
 }
 
+/** The class library the build compiles against: its Java toolchain, else the JDK kotachi runs on. */
+fun jdkOf(loaded: LoadedModel): Path = Path.of(loaded.jdkHome ?: System.getProperty("java.home"))
+
 private const val MAX_COMPILER_ERRORS = 30
+
+/** How the user runs `kotachi fix`: the Gradle plugin's task, or the CLI. */
+fun fixCommand(options: Options): String = if (options.model != null) "the `kotachiFix` task" else "`kotachi fix`"
 val KOTLIN_FRONTEND_VERSION: String = KotlinVersion.CURRENT.toString()
 
 private fun requireJdk() {

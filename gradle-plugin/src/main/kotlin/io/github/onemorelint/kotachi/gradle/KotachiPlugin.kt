@@ -17,8 +17,8 @@ import java.nio.file.StandardCopyOption
 
 /**
  * Applied in settings.gradle(.kts). Applies the init script the CLI uses, so every project gets
- * the same `kotachiModel` task, and adds `kotachiCheck` to the root project: it runs the analyzer
- * on the model those tasks write, and every `check` task depends on it. The `kotachi { }` block
+ * the same `kotachiModel` task, and adds `kotachiCheck` and `kotachiFix` to the root project: they run the
+ * analyzer on the model those tasks write, and every `check` task depends on `kotachiCheck`. The `kotachi { }` block
  * there configures it.
  */
 class KotachiPlugin : Plugin<Settings> {
@@ -71,13 +71,12 @@ private class AddTasks(
             project.tasks.register("kotachiCheck", KotachiCheck::class.java) { task ->
                 task.group = "verification"
                 task.description = "Runs kotachi, the whole-program Kotlin linter, on this build."
-                task.buildRoot.set(buildRoot)
-                task.modelDir.set(modelDir)
-                task.distributionHome.set(project.providers.gradleProperty("kotachi.home"))
-                task.cacheDir.set(cacheDir)
-                task.offline.set(offline)
-                task.settings.set(settings)
-                task.dependsOn(modelTasks)
+                configure(project, task)
+            }
+            project.tasks.register("kotachiFix", KotachiFix::class.java) { task ->
+                task.group = "verification"
+                task.description = "Makes the mechanical changes kotachi's findings ask for, if they compile."
+                configure(project, task)
             }
         }
 
@@ -87,6 +86,16 @@ private class AddTasks(
                 "check" -> task.dependsOn(":kotachiCheck")
             }
         }
+    }
+
+    private fun configure(project: Project, task: KotachiTask) {
+        task.buildRoot.set(buildRoot)
+        task.modelDir.set(modelDir)
+        task.distributionHome.set(project.providers.gradleProperty("kotachi.home"))
+        task.cacheDir.set(cacheDir)
+        task.offline.set(offline)
+        task.settings.set(settings)
+        task.dependsOn(modelTasks)
     }
 }
 

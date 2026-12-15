@@ -1,0 +1,61 @@
+exit 1
+kotachi: fixed 6 findings in 2 files
+      6  overwide-contract
+kotachi: removed 11 null checks the non-null types made needless (`?.` to `.`, `!!`, `?: …`)
+kotachi: left 2 fixable findings as they were: the fix breaks the build
+  src/main/kotlin/demo/Main.kt:29:11: overwide-contract: `value` of `widen` admits `null`, but no call passes it
+      src/main/kotlin/demo/Main.kt:31:12: Null cannot be a value of a non-null type 'String'.
+  src/main/kotlin/demo/Main.kt:35:10: overwide-contract: `value` of `kind` admits `null`, but no call passes it
+      src/main/kotlin/demo/Main.kt:36:5: the null check `null` would be left senseless (SENSELESS_NULL_IN_WHEN); rewrite it by hand
+kotachi: 2 findings left that kotachi could not fix by itself; `kotachi check` lists them
+      2  overwide-contract
+
+=== src/main/kotlin/demo/Crlf.kt
+package demo␍
+␍
+fun crlf(text: String): String = text␍
+␍
+fun callCrlf() = crlf("x")␍
+
+=== src/main/kotlin/demo/Main.kt
+package demo
+
+fun main() {
+    println(greet("world"))
+    println(shout("hey"))
+    println("name".describe())
+    println(length("abc"))
+    println(widen("x"))
+    println(kind("y"))
+    println(Banner("title").render())
+    println(callCrlf())
+}
+
+/** Greets [name]. */
+fun greet(name: String): String {
+    val shown = name
+    return "Hello, $shown (${name.length} letters, ${name.trim()})"
+}
+
+fun shout(text: String): String = text.uppercase()
+
+fun String.describe(): String = this.let { "[$it]" }
+
+fun length(value: String): Int {
+    return value.length
+}
+
+fun widen(value: String?): String {
+    var copy = value
+    copy = null
+    return copy ?: "none"
+}
+
+fun kind(value: String?): String = when (value) {
+    null -> "nothing"
+    else -> "something"
+}
+
+class Banner(private val title: String) {
+    fun render(): String = "== ${title.trim()} =="
+}

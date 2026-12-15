@@ -1,0 +1,44 @@
+exit 1
+kotachi: fixed 2 findings in 1 file
+      2  write-only-state
+kotachi: 3 findings left that kotachi could not fix by itself; `kotachi check` lists them
+      3  write-only-state
+
+=== src/main/kotlin/demo/Main.kt
+package demo
+
+fun main() {
+    val counter = Counter()
+    counter.hit()
+    counter.reset()
+    println(counter.total())
+}
+
+class Counter {
+    private var total = 0
+
+    /** When it was last hit. */
+    var lastHit: Long = 0L
+
+    var hits = 0
+
+    var label: String = initialLabel()
+
+    fun hit() {
+        total++
+        hits++
+        this.hits += 1
+        lastHit = System.nanoTime()
+        listOf(1).forEach { hits = it }
+    }
+
+    fun reset() {
+        label = "reset"
+    }
+
+    fun total(): Int = total
+}
+
+enum class Mode { IDLE, BUSY }
+
+fun initialLabel(): String = "new"

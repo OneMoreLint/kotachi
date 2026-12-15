@@ -43,3 +43,8 @@ limitation compared with `x += 1`).
 ## Fix
 
 Delete the property and its assignments, or read it where the value was meant to matter.
+
+`kotachi fix` deletes them when that deletes nothing that runs: the initializer and every assigned value are
+constants or names (`= 0`, `= Mode.IDLE`, `this.count += 1`, `count++`), and each assignment is a statement
+of its own, not the result of a lambda. An assignment of a call's result (`= System.nanoTime()`) stays for a
+person to judge.

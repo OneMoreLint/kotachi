@@ -4,7 +4,7 @@ import java.io.Serializable;
 import java.util.List;
 
 /**
- * One {@code kotachiCheck} run. The task's options, {@code profile} to {@code exclude}, are null when not
+ * One {@code kotachiCheck} or {@code kotachiFix} run. The task's options, {@code profile} to {@code exclude}, are null when not
  * given; they override the settings as the CLI's flags override {@code kotachi.toml}.
  *
  * @param buildRoot the build's root directory

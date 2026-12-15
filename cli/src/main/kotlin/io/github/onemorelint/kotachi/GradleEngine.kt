@@ -2,6 +2,7 @@ package io.github.onemorelint.kotachi
 
 import io.github.onemorelint.kotachi.api.Configuration
 import io.github.onemorelint.kotachi.api.Engine
+import io.github.onemorelint.kotachi.api.Fixing
 import io.github.onemorelint.kotachi.api.Outcome
 import io.github.onemorelint.kotachi.api.Request
 import java.io.ByteArrayOutputStream
@@ -10,16 +11,22 @@ import java.nio.file.Path
 import java.util.TreeMap
 
 /**
- * `kotachi check` for the Gradle plugin, which calls it with objects in a worker process instead of
- * running the CLI. The report and what the CLI prints on stderr come back in the [Outcome].
+ * `kotachi check` and `kotachi fix` for the Gradle plugin, which calls them with objects in a worker process
+ * instead of running the CLI. The report and what the CLI prints on stderr come back in the [Outcome].
  */
 class GradleEngine : Engine {
-    override fun check(request: Request): Outcome {
+    override fun check(request: Request): Outcome = run { out, err -> check(options(request), out, err) }
+
+    override fun fix(request: Request, fixing: Fixing): Outcome = run { out, err ->
+        fix(options(request), FixOptions(dryRun = fixing.dryRun, allowDirty = fixing.allowDirty), out, err)
+    }
+
+    private fun run(block: (PrintStream, PrintStream) -> Int): Outcome {
         val report = ByteArrayOutputStream()
         val messages = ByteArrayOutputStream()
         val code = PrintStream(report, true, Charsets.UTF_8).use { out ->
             PrintStream(messages, true, Charsets.UTF_8).use { err ->
-                guarded(err) { check(options(request), out, err) }
+                guarded(err) { block(out, err) }
             }
         }
 

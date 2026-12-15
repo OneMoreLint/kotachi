@@ -60,8 +60,29 @@ internal fun <R> inSession(file: KtFile, action: KaSession.() -> R): R =
 /** A compiler error that makes the facts incomplete. */
 data class CompilerError(val pos: Pos, val message: String)
 
+/**
+ * A warning that code handles null where the type rules it out; [factory] is the compiler's name for it.
+ * [guard] is set for `x == null` as the whole condition of an `if` without `else` that is a statement of its
+ * own: the `if` that can never run its branch.
+ */
+data class NullWarning(val pos: Pos, val factory: String, val guard: Pos? = null)
+
+/** What the compiler says about the program, without its facts. */
+data class Diagnosis(val errors: List<CompilerError>, val warnings: List<NullWarning>)
+
+/** Compiler warnings about null handling that a type rules out, by the compiler's name. */
+val NULL_WARNINGS: Set<String> = setOf(
+    "UNNECESSARY_SAFE_CALL",
+    "UNNECESSARY_NOT_NULL_ASSERTION",
+    "USELESS_ELVIS",
+    "USELESS_ELVIS_RIGHT_IS_NULL",
+    "SENSELESS_COMPARISON",
+    "SENSELESS_NULL_IN_WHEN",
+)
+
 sealed interface ExtractionResult {
-    data class Ok(val facts: ProgramFacts, val notes: List<String>) : ExtractionResult
+    data class Ok(val facts: ProgramFacts, val notes: List<String>, val warnings: List<NullWarning> = emptyList()) :
+        ExtractionResult
 
     /** The project does not compile under kotachi's frontend; no facts are produced. */
     data class Failed(val errors: List<CompilerError>, val notes: List<String>) : ExtractionResult
@@ -148,6 +169,18 @@ class Extractor(private val model: ProjectModel, private val jdkHome: Path) {
             val session = buildSession(disposable, notes)
             val filesByUnit = collectFilesByUnit(session.modulesWithFiles)
             return FileWalker(root, model, unitById, filesByUnit, notes).run()
+        } finally {
+            Disposer.dispose(disposable)
+        }
+    }
+
+    /** Compiles the program and reports its errors and [NULL_WARNINGS], extracting no facts. */
+    fun diagnose(): Diagnosis {
+        val disposable = Disposer.newDisposable("kotachi")
+        try {
+            val session = buildSession(disposable, ArrayList())
+            val filesByUnit = collectFilesByUnit(session.modulesWithFiles)
+            return FileWalker(root, model, unitById, filesByUnit, ArrayList()).diagnose()
         } finally {
             Disposer.dispose(disposable)
         }
@@ -453,7 +486,7 @@ internal class FileWalker(
             files.forEach { unitOfFile[it] = unitId }
         }
 
-        val (errors, neutralErrors) = collectCompilerErrors()
+        val (errors, warnings, neutralErrors) = collectDiagnostics()
         if (errors.isNotEmpty()) {
             return ExtractionResult.Failed(errors.sortedBy { it.pos }, notes.distinct())
         }
@@ -497,31 +530,44 @@ internal class FileWalker(
             stubs = stubs.values.toList(),
         )
 
-        return ExtractionResult.Ok(facts, notes.distinct())
+        return ExtractionResult.Ok(facts, notes.distinct(), warnings)
     }
 
-    private fun collectCompilerErrors(): Pair<List<CompilerError>, Int> {
+    fun diagnose(): Diagnosis {
+        for ((unitId, files) in filesByUnit) {
+            files.forEach { unitOfFile[it] = unitId }
+        }
+
+        val (errors, warnings) = collectDiagnostics()
+        return Diagnosis(errors.sortedBy { it.pos }, warnings)
+    }
+
+    private data class Diagnostics(val errors: List<CompilerError>, val warnings: List<NullWarning>, val neutral: Int)
+
+    private fun collectDiagnostics(): Diagnostics {
         val errors = ArrayList<CompilerError>()
+        val warnings = ArrayList<NullWarning>()
         var neutralErrors = 0
         for (file in allFiles()) {
             inSession(file) {
                 for (diagnostic in file.collectDiagnostics(KaDiagnosticCheckerFilter.ONLY_COMMON_CHECKERS)) {
-                    if (diagnostic.severity != KaSeverity.ERROR) {
-                        continue
-                    }
-
-                    if (diagnostic.factoryName in RESOLUTION_NEUTRAL_ERRORS) {
-                        neutralErrors++
-                        continue
-                    }
-
                     val range = diagnostic.textRanges.firstOrNull() ?: diagnostic.psi.textRange
-                    errors += CompilerError(pos(file, range.startOffset, range.endOffset), diagnostic.defaultMessage)
+                    val at = pos(file, range.startOffset, range.endOffset)
+                    when {
+                        diagnostic.severity != KaSeverity.ERROR -> if (diagnostic.factoryName in NULL_WARNINGS) {
+                            val guard = deadGuard(diagnostic.psi)?.let { pos(it) }
+                            warnings += NullWarning(at, diagnostic.factoryName, guard)
+                        }
+
+                        diagnostic.factoryName in RESOLUTION_NEUTRAL_ERRORS -> neutralErrors++
+
+                        else -> errors += CompilerError(at, diagnostic.defaultMessage)
+                    }
                 }
             }
         }
 
-        return errors to neutralErrors
+        return Diagnostics(errors, warnings.sortedWith(compareBy({ it.pos }, { it.factory })), neutralErrors)
     }
 
     private fun allFiles(): List<KtFile> = filesByUnit.values.flatten()

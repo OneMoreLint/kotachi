@@ -97,6 +97,7 @@ tasks.test {
     // Snapshots are rewritten with KOTACHI_BLESS=1; the variable must reach the test JVM.
     providers.environmentVariable("KOTACHI_BLESS").orNull?.let { environment("KOTACHI_BLESS", it) }
     inputs.dir(isolated.rootProject.projectDirectory.dir("tests/fixtures"))
+    inputs.dir(isolated.rootProject.projectDirectory.dir("tests/fix"))
     testLogging {
         events("failed")
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL

@@ -29,3 +29,4 @@ error[write-only-state]: `Tracker.lastEvent` is assigned but never read
    = legit if: something kotachi cannot see reads it (reflection, a serializer, Java, a debugger); then say so with `// kotachi-ignore[write-only-state]: <who reads it>`
 
 3 findings in 1 file
+kotachi: `kotachi fix` can fix 2 of them by itself

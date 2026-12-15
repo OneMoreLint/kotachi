@@ -49,6 +49,10 @@ private fun KaSession.isUseMarker(annotation: ClassId): Boolean {
     return marks.any { it.classId?.asFqNameString() in USE_MARKERS }
 }
 
+/** No initializer, or one with no effects: deleting the property deletes nothing else. */
+private fun hasPureInitializer(property: KtProperty): Boolean =
+    !property.hasDelegate() && (!property.hasInitializer() || isPure(property.initializer))
+
 /** First pass over every Kotlin file: records file facts, suppressions, directives and declarations. */
 internal class DeclarationPass(private val walker: FileWalker, private val directives: DirectiveReader) {
     fun KaSession.declarations(file: KtFile) {
@@ -105,6 +109,7 @@ internal class DeclarationPass(private val walker: FileWalker, private val direc
             unit = unitId,
             parent = parentDecl?.let { walker.keyByPsi[it] },
             pos = walker.namePos(element),
+            extent = walker.pos(element).takeIf { element !is KtParameter },
             visibility = symbol.visibility.name.lowercase(),
             modality = symbol.modality.name.lowercase(),
             flags = flags(element, symbol),
@@ -147,7 +152,8 @@ internal class DeclarationPass(private val walker: FileWalker, private val direc
     private fun KaSession.receiverOf(element: KtDeclaration, symbol: KaDeclarationSymbol): Param? {
         val reference = (element as? KtNamedFunction)?.receiverTypeReference ?: return null
         val type = (symbol as? KaCallableSymbol)?.receiverParameter?.returnType ?: return null
-        return Param("this", with(walker) { render(type) }, type.isMarkedNullable, false, false, walker.pos(reference))
+        val pos = walker.pos(reference)
+        return Param("this", with(walker) { render(type) }, type.isMarkedNullable, false, false, pos, typePos = pos)
     }
 
     private fun KaSession.valueParamsOf(symbol: KaDeclarationSymbol): List<Param> =
@@ -160,6 +166,8 @@ internal class DeclarationPass(private val walker: FileWalker, private val direc
                 hasDefault = parameter.hasDefaultValue,
                 isVararg = parameter.isVararg,
                 pos = walker.pos(psi),
+                typePos = psi.typeReference?.let { walker.pos(it) },
+                defaultPos = psi.defaultValue?.let { walker.pos(it) },
             )
         }
 
@@ -284,6 +292,7 @@ internal class DeclarationPass(private val walker: FileWalker, private val direc
         "custom-getter".takeIf { property.getter?.hasBody() == true },
         "custom-setter".takeIf { property.setter?.hasBody() == true },
         "registers-itself".takeIf { registersItself(property) },
+        "pure-initializer".takeIf { hasPureInitializer(property) },
     )
 
     private fun KaSession.isMain(function: KtNamedFunction, symbol: KaDeclarationSymbol): Boolean {

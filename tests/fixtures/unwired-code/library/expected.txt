@@ -18,3 +18,4 @@ error[unwired-code]: function `unusedInternal` is never used: nothing reachable 
    = legit if: code kotachi cannot see calls it (reflection, a framework, another build); then add `// kotachi-ignore[unwired-code]: <who calls it>` above it
 
 2 findings in 1 file
+kotachi: `kotachi fix` can fix all of them by itself

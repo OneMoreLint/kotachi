@@ -8,9 +8,12 @@ import com.github.ajalt.clikt.core.parse
 import com.github.ajalt.clikt.output.ParameterFormatter
 import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.arguments.default
+import com.github.ajalt.clikt.parameters.groups.OptionGroup
+import com.github.ajalt.clikt.parameters.groups.provideDelegate
 import com.github.ajalt.clikt.parameters.options.RawOption
 import com.github.ajalt.clikt.parameters.options.convert
 import com.github.ajalt.clikt.parameters.options.default
+import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.multiple
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.options.versionOption
@@ -26,13 +29,16 @@ fun run(args: List<String>, out: PrintStream, err: PrintStream = System.err): In
     // `kotachi <path>` is short for `kotachi check <path>`; bare `kotachi` prints the help.
     val argv = when (args.firstOrNull()) {
         null, "help" -> listOf("--help")
-        "check" -> args.drop(1)
+        "check", "fix" -> args.drop(1)
         else -> args
     }
-    val command = CheckCommand()
+    val command = if (args.firstOrNull() == "fix") FixCommand() else CheckCommand()
     return try {
         command.parse(argv)
-        check(command.options, out, err)
+        when (command) {
+            is FixCommand -> fix(command.options, command.fixing, out, err)
+            else -> check((command as CheckCommand).options, out, err)
+        }
     } catch (e: UsageError) {
         val message = e.formatMessage((e.context ?: command.currentContext).localization, ParameterFormatter.Plain)
         err.println("error: $message (try `kotachi --help`)")
@@ -53,23 +59,63 @@ fun run(args: List<String>, out: PrintStream, err: PrintStream = System.err): In
     }
 }
 
+/** The options `check` and `fix` share: the build and the rules to run. */
+private class Selection : OptionGroup() {
+    val profile by option(metavar = "<profile>", help = "rule profile (default: all)")
+    val only by option(metavar = "<rule,...>", help = "run exactly these rules").commaList()
+    val ignore by option(metavar = "<rule,...>", help = "skip these rules").commaList()
+    val exclude by option(metavar = "<module,...>", help = "leave Gradle projects out, e.g. :legacy")
+        .commaList()
+    val baseline by option(metavar = "<file>", help = "hide findings recorded in a baseline file").path()
+}
+
+private fun CoreCliktCommand.buildRoot() = argument(help = "a Gradle build root (default: the current directory)")
+    .path()
+    .default(Path.of("."))
+
+private fun requireDirectory(path: Path) {
+    if (!path.isDirectory()) {
+        throw ToolError("unknown command or path: $path (try `kotachi --help`)")
+    }
+}
+
+/** Parses `kotachi fix`; the fixing itself runs after parsing, in [fix]. */
+private class FixCommand : CoreCliktCommand(name = "kotachi fix") {
+    lateinit var options: Options
+    lateinit var fixing: FixOptions
+
+    private val path by buildRoot()
+    private val selection by Selection()
+    private val dryRun by option("--dry-run", help = "report what would be fixed and put every file back").flag()
+    private val allowDirty by option("--allow-dirty", help = "fix a work tree with uncommitted changes").flag()
+
+    override fun help(context: Context) =
+        "Make the changes the findings ask for where the change is mechanical, keeping only those that compile."
+
+    override fun run() {
+        requireDirectory(path)
+        options = Options(
+            path,
+            profile = selection.profile,
+            only = selection.only.given(),
+            ignore = selection.ignore.given(),
+            exclude = selection.exclude.given(),
+            baseline = selection.baseline,
+        )
+        fixing = FixOptions(dryRun = dryRun, allowDirty = allowDirty)
+    }
+}
+
 /** Parses `kotachi check`; the analysis itself runs after parsing, in [check]. */
 private class CheckCommand : CoreCliktCommand(name = "kotachi check") {
     lateinit var options: Options
 
-    private val path by argument(help = "a Gradle build root (default: the current directory)")
-        .path()
-        .default(Path.of("."))
+    private val path by buildRoot()
     private val format by option(help = "output format (default: text)").choice("text", "json", "sarif").default("text")
-    private val profile by option(metavar = "<profile>", help = "rule profile (default: all)")
-    private val only by option(metavar = "<rule,...>", help = "run exactly these rules").commaList()
-    private val ignore by option(metavar = "<rule,...>", help = "skip these rules").commaList()
-    private val exclude by option(metavar = "<module,...>", help = "leave Gradle projects out, e.g. :legacy")
-        .commaList()
+    private val selection by Selection()
     private val color by option(help = "ANSI colors (default: auto; respects NO_COLOR)")
         .choice("auto", "always", "never")
         .default("auto")
-    private val baseline by option(metavar = "<file>", help = "hide findings recorded in a baseline file").path()
     private val writeBaseline by option(metavar = "<file>", help = "record the current findings and exit 0").path()
 
     init {
@@ -81,19 +127,16 @@ private class CheckCommand : CoreCliktCommand(name = "kotachi check") {
     override fun helpEpilog(context: Context) = epilog()
 
     override fun run() {
-        if (!path.isDirectory()) {
-            throw ToolError("unknown command or path: $path (try `kotachi --help`)")
-        }
-
+        requireDirectory(path)
         options = Options(
             path,
             format,
-            profile,
-            only.given(),
-            ignore.given(),
-            exclude.given(),
+            selection.profile,
+            selection.only.given(),
+            selection.ignore.given(),
+            selection.exclude.given(),
             color,
-            baseline,
+            selection.baseline,
             writeBaseline,
         )
     }
@@ -117,6 +160,9 @@ private fun epilog(): String {
         |
         |rules:
         |$rules
+        |
+        |fix: kotachi fix [<path>] [--dry-run] [--allow-dirty] makes the mechanical changes findings ask for
+        |     (unwired-code, overwide-contract, write-only-state, unused suppressions) and keeps those that compile
         |
         |config: $CONFIG_FILE at the build root (profile, only, ignore, exclude, exclude_paths, [rules.<rule>] enabled)
         |suppress: // kotachi-ignore[<rule>]: <reason>       (next line)

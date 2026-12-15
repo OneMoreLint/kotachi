@@ -9,3 +9,4 @@ error[unwired-code]: class `Cache` is never used: nothing reachable from an entr
    = legit if: code kotachi cannot see calls it (reflection, a framework, another build); then add `// kotachi-ignore[unwired-code]: <who calls it>` above it
 
 1 finding in 1 file
+kotachi: `kotachi fix` can fix all of them by itself

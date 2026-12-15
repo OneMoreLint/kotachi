@@ -44,3 +44,9 @@ Variants in [`tests/fixtures/overwide-contract/variants/`](../../tests/fixtures/
 ## Fix
 
 Make the parameter non-nullable and delete the handling of `null`.
+
+`kotachi fix` does both when the type is written `T?`: `name: T? = null` becomes `name: T`, and the
+compiler's warnings about the null handling left behind tell it what else to change: `x?.f()` becomes
+`x.f()`, `x!!` and `x ?: fallback` become `x`, and an `if (x == null) ...` without an `else` goes. A null
+check it cannot remove that way (`x != null`, a `null ->` branch) needs a person, so it leaves that parameter
+as it was and says where the check is.

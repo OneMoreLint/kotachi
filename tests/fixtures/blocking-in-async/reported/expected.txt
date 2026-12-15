@@ -44,3 +44,4 @@ note: @Suppress("kotachi:blocking-in-async") has no reason and is ignored; put a
   --> src/main/kotlin/demo/Service.kt:53:9
 
 4 findings in 1 file
+kotachi: `kotachi fix` can remove 1 unused suppression by itself

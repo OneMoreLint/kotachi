@@ -20,7 +20,10 @@ Agent instructions for `kotachi`. See `README.md` for the rule catalog.
 - **Plugin and analyzer:** the Gradle plugin calls `GradleEngine` (`cli/`) in a worker process, through
   the plain-Java types of `engine-api/`, which it compiles into its own jar; the install's jars get a class
   loader that shares only that package (`KotachiWork`). Whatever crosses goes through `engine-api/`, and
-  `kotachiCheck` must keep behaving as `kotachi check` does.
+  `kotachiCheck` and `kotachiFix` must keep behaving as `kotachi check` and `kotachi fix` do.
+- **Fixes:** a rule marks a finding `kotachi fix` can take with an `Autofix` naming the facts to act on;
+  `FixEdits.kt` turns it into text edits and `Fix.kt` keeps the edits that still compile under kotachi's
+  frontend (`Extractor.diagnose`). `tests/fix/<case>/expected.txt` holds the summary and every changed file.
 - **Determinism:** no `HashMap`/`HashSet`/`hashMapOf`/… in `semantic/src/main` or `cli/src/main`
   (`OrderedCollectionsTest` fails the build). A lookup-only cache may use one with a
   `// determinism: lookup only` comment on the same line. Directory listings and `System.getenv()`

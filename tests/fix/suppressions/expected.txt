@@ -1,0 +1,29 @@
+exit 0
+kotachi: fixed 0 findings
+kotachi: removed 5 unused suppressions
+kotachi: no findings left
+
+=== src/main/kotlin/demo/Main.kt
+package demo
+
+fun main() {
+    println(used())
+    println(alsoUsed())
+    println(third())
+    println(fourth())
+    println(fifth())
+}
+
+fun used(): Int = 1
+
+fun alsoUsed(): Int = 2
+
+// Spring calls it by reflection.
+fun third(): Int = 3
+
+// The bean factory reads it.
+@Suppress("MagicNumber")
+fun fourth(): Int = 4
+
+// kotachi-ignore[unwired-code, long-file]: kept for the plugin API
+fun fifth(): Int = 5

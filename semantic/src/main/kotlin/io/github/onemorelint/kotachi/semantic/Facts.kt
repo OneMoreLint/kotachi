@@ -6,7 +6,7 @@ import kotlinx.serialization.Serializable
  * Bumped on every change to the shape or meaning of [ProgramFacts]. Facts with another
  * version are never read: they come from another kotachi and are treated as absent.
  */
-const val FACTS_FORMAT_VERSION = 12
+const val FACTS_FORMAT_VERSION = 13
 
 /**
  * Everything the rules know about a program, extracted in one run from one build model.
@@ -108,11 +108,13 @@ data class Decl(
     val parent: String?,
     /** The name identifier. */
     val pos: Pos,
+    /** The whole declaration, its KDoc, annotations and modifiers included; null for a constructor property. */
+    val extent: Pos? = null,
     val visibility: String,
     val modality: String,
     /**
      * Sorted markers: override, suspend, abstract, operator, ctor-property, main, extension, var, delegated,
-     * custom-getter, custom-setter, ...
+     * custom-getter, custom-setter, pure-initializer (a property whose initializer, if any, has no effects), ...
      */
     val flags: List<String> = emptyList(),
     /** Resolved class names of the annotations on this declaration, opt-in and DSL markers left out. */
@@ -143,6 +145,10 @@ data class Param(
     val hasDefault: Boolean,
     val isVararg: Boolean,
     val pos: Pos,
+    /** The declared type, as `String?` in `name: String? = null`. */
+    val typePos: Pos? = null,
+    /** The default value, as `null` in `name: String? = null`. */
+    val defaultPos: Pos? = null,
 )
 
 @Serializable
@@ -178,6 +184,11 @@ data class Ref(
      * assertThat]` for `Instant.now` in `assertThat(x).isAfter(Instant.now().plus(ttl))`.
      */
     val flowsInto: List<String> = emptyList(),
+    /**
+     * For a write: the statement that makes it (`x = 1`, `this.x += 2`, `x++`), when it stands alone in a block
+     * and nothing in it has an effect besides the write, so deleting it deletes nothing else.
+     */
+    val statement: Pos? = null,
 ) : Comparable<Ref> {
     override fun compareTo(other: Ref): Int =
         compareValuesBy(this, other, { it.pos }, { it.to }, { it.kind }, { it.from.orEmpty() }, {

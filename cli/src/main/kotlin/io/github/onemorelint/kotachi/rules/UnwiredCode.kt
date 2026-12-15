@@ -280,6 +280,8 @@ object UnwiredCode : Rule {
             }
         }
 
+        // A constructor property is passed by call sites, and an `actual` without its `expect` breaks the build.
+        val deletable = members.all { it.extent != null && "actual" !in it.flags }
         val fix = if (members.size == 1) {
             "delete $name${if (nested > 0) " and its members" else ""}, or wire it in from production code"
         } else {
@@ -295,6 +297,7 @@ object UnwiredCode : Rule {
             fix = fix,
             legitIf = "code kotachi cannot see calls it (reflection, a framework, another build); " +
                 "then add `// kotachi-ignore[unwired-code]: <who calls it>` above it",
+            autofix = if (deletable) Autofix.Delete(members.map { it.key }) else null,
         )
     }
 

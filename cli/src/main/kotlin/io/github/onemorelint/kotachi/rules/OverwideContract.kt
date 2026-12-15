@@ -171,6 +171,7 @@ object OverwideContract : Rule {
                 "in `$name`",
             legitIf = "callers kotachi cannot see (Java, reflection, another build) pass null; " +
                 "then say so with `// kotachi-ignore[overwide-contract]: <who passes null>`",
+            autofix = Autofix.NonNull(decl.key, slot).takeIf { param.typePos != null },
         )
     }
 }

@@ -89,3 +89,4 @@ note: @Suppress("kotachi:unwired-code") has no reason and is ignored; put a comm
   --> core/src/main/kotlin/demo/core/Retired.kt:6:1
 
 9 findings in 5 files
+kotachi: `kotachi fix` can fix 7 of them by itself

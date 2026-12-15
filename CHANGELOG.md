@@ -12,6 +12,14 @@ All notable changes to `kotachi` are documented here. The format follows
   `only`, `ignore`, `exclude`, `excludePaths` and `rules { register("<rule>") { enabled = … } }`, the keys of
   `kotachi.toml`. `kotachiCheck` options override the block as the CLI's flags override the file. The plugin
   still reads `kotachi.toml` when the block sets nothing; a build that has both fails.
+- `kotachi fix` and the plugin's `kotachiFix` task make the mechanical changes findings ask for: they delete
+  dead clusters (`unwired-code`) with their comments, imports and overrides; make overwide parameters
+  non-null (`overwide-contract`) and remove the `?.`, `!!`, `?:` and `if (x == null)` guards the new type
+  makes needless; delete write-only properties whose assignments have no effects (`write-only-state`); and
+  remove unused suppressions. The result is compiled with kotachi's frontend, and changes that break it are
+  bisected out and listed. `fix` refuses a work tree with uncommitted changes unless `--allow-dirty`, and
+  `--dry-run` (`--preview` for the task) puts every file back. `check` says how many findings `fix` can take,
+  and each finding in `--format json` has `fixable`.
 
 ### Changed
 

@@ -86,11 +86,13 @@ plugins {
 ./gradlew kotachiCheck --format=sarif --output=build/kotachi.sarif  # GitHub code scanning
 ./gradlew kotachiCheck --write-baseline=kotachi-baseline.json       # adopt on an existing codebase
 ./gradlew kotachiCheck --baseline=kotachi-baseline.json             # then report only new findings
+./gradlew kotachiFix                                     # make the mechanical fixes (see below)
+./gradlew kotachiFix --preview                           # report them and change nothing
 ```
 
 `kotachiCheck` fails the build when kotachi reports findings, and when a module does not compile: kotachi
 prints the compiler's errors and never reports from a partial program. The options are the CLI's; Gradle
-keeps `--profile` for itself, hence `--rule-profile`. The settings go in a `kotachi { }` block in the same
+keeps `--profile` and `--dry-run` for itself, hence `--rule-profile` and `kotachiFix --preview`. The settings go in a `kotachi { }` block in the same
 `settings.gradle.kts`; see [Configuration](#configuration).
 
 The plugin's version is the kotachi release it runs
@@ -145,6 +147,8 @@ kotachi check . --format json                          # structured output for C
 kotachi check . --format sarif > kotachi.sarif         # GitHub code scanning
 kotachi check . --write-baseline kotachi-baseline.json # adopt on an existing codebase
 kotachi check . --baseline kotachi-baseline.json       # then report only new findings
+kotachi fix                                            # make the mechanical fixes (see below)
+kotachi fix --only unwired-code --dry-run              # report them and change nothing
 ```
 
 `kotachi` exits with **`0`** when clean, **`1`** when it reports findings, and **`2`** when the tool or
@@ -153,6 +157,55 @@ errors and exits 2: it never reports from a partial program. The command-line to
 `kotachi.toml` at the build root; see [Configuration](#configuration).
 
 </details>
+
+### Let kotachi make the mechanical fixes
+
+`kotachi fix` (`./gradlew kotachiFix` with the plugin) runs the selected rules, with the same `--only`,
+`--ignore`, `--profile`, `--exclude`, `--baseline` and settings as `check`, and makes the changes their
+findings ask for where the change is mechanical:
+
+- `unwired-code`: the dead declarations go, with their KDoc, annotations and the `//` comment lines right above
+  them (`// region` markers stay), the imports of them, the overrides of a dead interface member, and a file
+  left with no code. A finding only tests reach stays: it needs a person to move it.
+- `overwide-contract`: `name: T? = null` becomes `name: T`, and the null handling the new type makes needless
+  goes with it: `x?.f()` becomes `x.f()`, `x!!` becomes `x`, `x ?: fallback` becomes `x`, and
+  `if (x == null) ...` without an `else` is deleted.
+- `write-only-state`: the property and every assignment to it go, when each assigned value and the initializer
+  are a constant or a name (`= 0`, `= Mode.IDLE`, `x++`), so deleting them deletes nothing that runs.
+- Unused suppressions: a `kotachi-ignore` comment, or a `kotachi:` id in `@Suppress`, that silences nothing
+  goes, when every rule it names ran.
+
+Then it compiles the result with kotachi's frontend, the one `check` uses. A change that breaks the build goes
+back, alone: kotachi bisects the changes until the rest compile. A `when` branch or a null check it cannot
+remove (`null ->`, `x != null`) counts as breaking the build, since a build with warnings as errors would
+fail. It ends with what it fixed, what it left as it was and why, and the findings left for a person. On
+an IntelliJ plugin of about 700 Kotlin files:
+
+```text
+kotachi: fixed 38 findings in 31 files
+      6  overwide-contract
+     31  unwired-code
+      1  write-only-state
+kotachi: removed 1 null check the non-null types made needless (`?.` to `.`, `!!`, `?: …`)
+kotachi: 87 findings left that kotachi could not fix by itself; `kotachi check` lists them
+     14  blocking-in-async
+     53  unwired-code
+     ...
+```
+
+A change it backs out is listed with the compiler error it caused:
+
+```text
+kotachi: left 1 fixable finding as it was: the fix breaks the build
+  src/main/kotlin/demo/Main.kt:29:11: overwide-contract: `value` of `widen` admits `null`, but no call passes it
+      src/main/kotlin/demo/Main.kt:31:12: Null cannot be a value of a non-null type 'String'.
+```
+
+It refuses a work tree git does not track or that has uncommitted changes, so that the fixes can be reviewed
+and undone with git; `--allow-dirty` fixes one anyway. `--dry-run` (`--preview` for the plugin) reports the
+same and puts every file back. Files keep their line ends. `check` says how many findings `fix` can take, and
+`--format json` marks each finding `"fixable"`. `kotachi fix` exits like `check`: `0` when nothing is left,
+`1` when findings are, `2` on errors; `kotachiFix` fails the build only on errors.
 
 ---
 
@@ -349,6 +402,7 @@ body it reports at the call inside the lambda.
 
 ```text
 usage: kotachi check [<options>] [<path>]
+       kotachi fix [--dry-run] [--allow-dirty] [<options>] [<path>]
        kotachi --help | --version
 ```
 
@@ -361,6 +415,8 @@ usage: kotachi check [<options>] [<path>]
 | `--color` | `auto`, `always`, `never` | `auto` | `auto` colors only a TTY and respects [`NO_COLOR`](https://no-color.org/) |
 | `--baseline` | file | none | Hide findings recorded in the baseline (by rule and declaration, not by line) |
 | `--write-baseline` | file | none | Record current findings, sorted, and exit 0 |
+| `--dry-run` | | | `fix` only: report what it would fix and put every file back |
+| `--allow-dirty` | | | `fix` only: fix a work tree with uncommitted changes, or one git does not track |
 
 ---
 

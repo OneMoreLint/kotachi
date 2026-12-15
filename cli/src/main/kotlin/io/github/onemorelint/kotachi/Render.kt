@@ -17,7 +17,12 @@ const val JSON_SCHEMA_VERSION = 1
 
 data class Outcome(val findings: List<Finding>, val suppressed: Int, val baselined: Int, val notes: List<Note>)
 
-class TextRenderer(private val sources: SourceCache, private val color: Boolean) {
+class TextRenderer(
+    private val sources: SourceCache,
+    private val color: Boolean,
+    /** How the reader runs the fixer, for the line that says what it can fix. */
+    private val fixCommand: String = "`kotachi fix`",
+) {
     private fun paint(code: String, text: String) = if (color) "\u001b[${code}m$text\u001b[0m" else text
 
     fun render(outcome: Outcome): String {
@@ -43,6 +48,7 @@ class TextRenderer(private val sources: SourceCache, private val color: Boolean)
         }
 
         out.append(summary(outcome)).append('\n')
+        fixHint(outcome, fixCommand)?.let { out.append(it).append('\n') }
         return out.toString()
     }
 
@@ -72,6 +78,20 @@ class TextRenderer(private val sources: SourceCache, private val color: Boolean)
     }
 
     companion object {
+        /** How many findings, and unused suppressions, `kotachi fix` can take; null when none. */
+        fun fixHint(outcome: Outcome, fixCommand: String): String? {
+            val fixable = outcome.findings.count { it.autofix != null }
+            val unused = outcome.notes.count { it.unused != null }
+            val findings = when (fixable) {
+                0 -> null
+                outcome.findings.size -> "fix all of them"
+                else -> "fix $fixable of them"
+            }
+            val suppressions = if (unused > 0) "remove ${plural(unused, "unused suppression")}" else null
+            val what = listOfNotNull(findings, suppressions).joinToString(" and ").ifEmpty { return null }
+            return "kotachi: $fixCommand can $what by itself"
+        }
+
         fun summary(outcome: Outcome): String {
             val extras = ArrayList<String>()
             if (outcome.suppressed > 0) {
@@ -117,6 +137,7 @@ object JsonRenderer {
                         putJsonArray("evidence") {
                             finding.evidence.forEach { add(it) }
                         }
+                        put("fixable", finding.autofix != null)
                         put("fix", finding.fix)
                         put("legit_if", finding.legitIf)
                         put("suppress", finding.rule.suppression)

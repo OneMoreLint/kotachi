@@ -15,4 +15,13 @@ public interface Engine {
      * @return the report, the messages and the exit code the CLI would give
      */
     Outcome check(Request request);
+
+    /**
+     * Makes the mechanical changes the findings ask for, keeps those that compile, and renders what it did.
+     *
+     * @param request the build and the run's settings; its format and baseline to write are not used
+     * @param fixing the options of the fix
+     * @return the summary, the messages and the exit code the CLI would give
+     */
+    Outcome fix(Request request, Fixing fixing);
 }

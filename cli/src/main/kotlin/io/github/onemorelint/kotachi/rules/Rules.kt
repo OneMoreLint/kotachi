@@ -1,6 +1,7 @@
 package io.github.onemorelint.kotachi.rules
 
 import io.github.onemorelint.kotachi.semantic.Pos
+import io.github.onemorelint.kotachi.semantic.RECEIVER_ARG
 import java.security.MessageDigest
 
 enum class Profile(val id: String, val description: String) {
@@ -46,8 +47,22 @@ data class Finding(
     val evidence: List<String>,
     val fix: String,
     val legitIf: String,
+    /** The change `kotachi fix` makes for it, or null when only a person can fix it. */
+    val autofix: Autofix? = null,
 ) {
     val fingerprint: String get() = fingerprint(rule.name, key)
+}
+
+/** A change `kotachi fix` can make by itself, described by the facts it acts on. */
+sealed interface Autofix {
+    /** Delete these declarations, the comments above them and the imports of them. */
+    data class Delete(val keys: List<String>) : Autofix
+
+    /** Make parameter [slot] of [key] non-null; [RECEIVER_ARG] is its receiver. */
+    data class NonNull(val key: String, val slot: Int) : Autofix
+
+    /** Delete the property [key] and every assignment to it. */
+    data class DeleteWriteOnly(val key: String) : Autofix
 }
 
 /** 128 bits: collisions are out of reach for any realistic number of findings. */

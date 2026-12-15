@@ -10,8 +10,17 @@ import java.nio.file.Path
 import java.util.TreeMap
 import java.util.TreeSet
 
-/** Something kotachi tells the user that is not a finding and never changes the exit code. */
-data class Note(val pos: Pos?, val message: String)
+/**
+ * Something kotachi tells the user that is not a finding and never changes the exit code. [unused] is set
+ * on a note about a suppression that silences nothing, for `kotachi fix` to remove.
+ */
+data class Note(val pos: Pos?, val message: String, val unused: UnusedSuppression? = null)
+
+/**
+ * A suppression that silences nothing although every rule it names ran: a `kotachi-ignore` comment at
+ * [pos], or the `@Suppress` annotation at [pos] when [ids] lists the ids of it to remove.
+ */
+data class UnusedSuppression(val pos: Pos, val ids: List<String>?)
 
 data class Triaged(val active: List<Finding>, val suppressed: Int, val notes: List<Note>)
 
@@ -26,15 +35,24 @@ const val SUPPRESS_PREFIX = "kotachi:"
  * unused.
  */
 class InlineSuppressions(private val program: Program, private val enabledRules: Set<String>) {
-    /** A directive or an annotation: where it is, how notes name it, and which findings it covers. */
+    /** A directive or an [annotation]: where it is, the rules it names, and which findings it covers. */
     private class Silencer(
         val pos: Pos,
-        val label: String,
         val rules: List<String>,
         val reason: String?,
-        val reasonHint: String,
+        val annotation: Boolean,
         val covers: (Finding) -> Boolean,
-    )
+    ) {
+        /** The `@Suppress` ids that name the rules; null for a `kotachi-ignore` comment. */
+        val ids: List<String>? = if (annotation) rules.map { SUPPRESS_PREFIX + it } else null
+
+        /** How notes name it. */
+        val label: String = ids?.joinToString(", ", "@Suppress(", ")") { "\"$it\"" }
+            ?: "kotachi-ignore[${rules.joinToString(",")}]"
+
+        val reasonHint: String =
+            if (annotation) "put a comment saying why on the line above it" else "write `: <why>` after it"
+    }
 
     fun apply(findings: List<Finding>): Triaged {
         val notes = ArrayList<Note>()
@@ -63,7 +81,11 @@ class InlineSuppressions(private val program: Program, private val enabledRules:
 
         for (silencer in valid) {
             if (silencer.pos !in used && silencer.rules.any { it in enabledRules }) {
-                notes += Note(silencer.pos, "unused ${silencer.label}: nothing here is reported any more; remove it")
+                // A rule that did not run may still need it.
+                val allRan = silencer.rules.all { rule -> rule in enabledRules }
+                val unused = if (allRan) UnusedSuppression(silencer.pos, silencer.ids) else null
+                val message = "unused ${silencer.label}: nothing here is reported any more; remove it"
+                notes += Note(silencer.pos, message, unused)
             }
         }
 
@@ -71,13 +93,9 @@ class InlineSuppressions(private val program: Program, private val enabledRules:
     }
 
     private fun directives(): List<Silencer> = program.files.values.flatMap { it.directives }.map { directive ->
-        Silencer(
-            pos = directive.pos,
-            label = "kotachi-ignore[${directive.rules.joinToString(",")}]",
-            rules = directive.rules,
-            reason = directive.reason,
-            reasonHint = "write `: <why>` after it",
-        ) { finding -> coversDirective(directive, finding) }
+        Silencer(directive.pos, directive.rules, directive.reason, annotation = false) { finding ->
+            coversDirective(directive, finding)
+        }
     }
 
     private fun annotations(): List<Silencer> = program.suppressions.values.mapNotNull { suppression ->
@@ -87,13 +105,9 @@ class InlineSuppressions(private val program: Program, private val enabledRules:
         }
 
         val covers = suppression.covers
-        Silencer(
-            pos = suppression.pos,
-            label = rules.joinToString(", ", "@Suppress(", ")") { "\"$SUPPRESS_PREFIX$it\"" },
-            rules = rules,
-            reason = suppression.reason,
-            reasonHint = "put a comment saying why on the line above it",
-        ) { finding -> finding.pos.file == covers.file && startsWithin(finding.pos, covers) }
+        Silencer(suppression.pos, rules, suppression.reason, annotation = true) { finding ->
+            finding.pos.file == covers.file && startsWithin(finding.pos, covers)
+        }
     }
 
     /** Why a silencer is ignored, or null when it is valid. */

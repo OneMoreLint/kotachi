@@ -188,8 +188,12 @@ internal class ReferencePass(private val walker: FileWalker, private val frameBu
         val args = with(callArguments) { arguments(element, symbol, kind, target, from) }
         val frames = if (kind == RefKind.IMPORT) emptyList() else with(frameBuilder) { frames(element) }
         val (argOf, flowsInto) = with(argumentFlow) { flowOf(element, kind) }
-        walker.refs += Ref(from, target, kind, walker.pos(element), flags, args, frames, argOf, flowsInto)
+        val statement = if (kind == RefKind.WRITE) removableStatement(element) else null
+        walker.refs += Ref(from, target, kind, walker.pos(element), flags, args, frames, argOf, flowsInto, statement)
     }
+
+    private fun removableStatement(element: KtElement): Pos? =
+        (element as? KtSimpleNameExpression)?.let { removableWrite(it) }?.let { walker.pos(it) }
 
     private fun KaSession.referenceFlags(
         element: KtElement,

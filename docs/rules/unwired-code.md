@@ -89,3 +89,8 @@ annotation, with the number of unreachable declarations it hides.
 
 Delete the cluster. If the code was meant to be used, wire it in from production code. For
 test-only code, move it into the test source set, or call it from production code.
+
+`kotachi fix` deletes a dead cluster by itself: each declaration with its KDoc, annotations and the `//`
+comment lines right above it, the overrides of a dead interface or abstract member, the imports of what it
+deletes, and a file left with no code. It leaves test-only code, constructor properties (call sites pass them)
+and `actual` declarations alone, and backs out a deletion that breaks the build.

@@ -19,3 +19,4 @@ error[overwide-contract]: `name` of `greet` admits `null`, but no call passes it
    = legit if: callers kotachi cannot see (Java, reflection, another build) pass null; then say so with `// kotachi-ignore[overwide-contract]: <who passes null>`
 
 2 findings in 1 file
+kotachi: `kotachi fix` can fix all of them by itself

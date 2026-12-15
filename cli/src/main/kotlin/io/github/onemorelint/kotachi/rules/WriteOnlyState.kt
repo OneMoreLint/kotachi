@@ -2,6 +2,7 @@ package io.github.onemorelint.kotachi.rules
 
 import io.github.onemorelint.kotachi.semantic.Decl
 import io.github.onemorelint.kotachi.semantic.DeclKind
+import io.github.onemorelint.kotachi.semantic.Ref
 
 /**
  * A `var` the program assigns and never reads, tests included: every assignment is dead work,
@@ -82,11 +83,19 @@ object WriteOnlyState : Rule {
                     "if the value should matter, read it where it does",
                 legitIf = "something kotachi cannot see reads it (reflection, a serializer, Java, a debugger); " +
                     "then say so with `// kotachi-ignore[write-only-state]: <who reads it>`",
+                autofix = Autofix.DeleteWriteOnly(decl.key).takeIf { removable(decl, writes) },
             )
         }
 
         return findings
     }
+
+    /**
+     * Whether deleting the property and its assignments deletes nothing else: its initializer and every
+     * assigned value have no effects, and each assignment is a statement of its own.
+     */
+    private fun removable(decl: Decl, writes: List<Ref>): Boolean =
+        decl.extent != null && "pure-initializer" in decl.flags && writes.all { it.statement != null }
 
     /** An interface property is stored, and read, by its implementations. */
     private fun readThroughOverride(program: Program, decl: Decl): Boolean =

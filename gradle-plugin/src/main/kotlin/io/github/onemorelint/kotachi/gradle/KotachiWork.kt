@@ -1,6 +1,7 @@
 package io.github.onemorelint.kotachi.gradle
 
 import io.github.onemorelint.kotachi.api.Engine
+import io.github.onemorelint.kotachi.api.Fixing
 import io.github.onemorelint.kotachi.api.Request
 import org.gradle.api.provider.Property
 import org.gradle.workers.WorkAction
@@ -12,7 +13,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Runs the analyzer in a Gradle worker process and writes its [io.github.onemorelint.kotachi.api.Outcome]
- * to a file for [KotachiCheck], since a work action returns nothing. The analyzer brings its own Kotlin
+ * to a file for [KotachiTask], since a work action returns nothing. The analyzer brings its own Kotlin
  * compiler and standard library, so its jars get a class loader of their own that shares only the API
  * package with this plugin. A worker process serves later builds too, and keeps the analyzer loaded.
  */
@@ -22,6 +23,9 @@ abstract class KotachiWork : WorkAction<KotachiWork.Parameters> {
         val home: Property<String>
 
         val request: Property<Request>
+
+        /** Set for `kotachiFix`; absent for `kotachiCheck`. */
+        val fixing: Property<Fixing>
 
         /** The file to write the outcome to. */
         val outcome: Property<String>
@@ -33,7 +37,8 @@ abstract class KotachiWork : WorkAction<KotachiWork.Parameters> {
         val previous = thread.contextClassLoader
         thread.contextClassLoader = engine.javaClass.classLoader
         val outcome = try {
-            engine.check(parameters.request.get())
+            val fixing = parameters.fixing.orNull
+            if (fixing == null) engine.check(parameters.request.get()) else engine.fix(parameters.request.get(), fixing)
         } finally {
             thread.contextClassLoader = previous
         }

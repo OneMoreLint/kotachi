@@ -42,7 +42,7 @@ class KotachiPluginTest {
         val result = runner.buildAndFail()
 
         assertEquals(TaskOutcome.FAILED, result.task(":kotachiCheck")?.outcome, result.output)
-        assertTrue(FIXTURE.resolve("expected.txt").readText() in result.output, result.output)
+        assertTrue(expectedReport() in result.output, result.output)
         assertTrue("kotachi found problems; see the report above" in result.output, result.output)
     }
 
@@ -63,7 +63,7 @@ class KotachiPluginTest {
 
         assertTrue("Configuration cache entry stored" in first.output, first.output)
         assertTrue("Configuration cache entry reused" in second.output, second.output)
-        assertTrue(FIXTURE.resolve("expected.txt").readText() in second.output, second.output)
+        assertTrue(expectedReport() in second.output, second.output)
     }
 
     /** Every project's model task reads only that project; the report is the same. */
@@ -85,7 +85,7 @@ class KotachiPluginTest {
         val second = runner.buildAndFail()
 
         assertEquals(TaskOutcome.FAILED, first.task(":kotachiCheck")?.outcome, first.output)
-        assertTrue(FIXTURE.resolve("expected.txt").readText() in first.output, first.output)
+        assertTrue(expectedReport() in first.output, first.output)
         assertTrue("Configuration cache entry reused" in second.output, second.output)
     }
 
@@ -160,6 +160,29 @@ class KotachiPluginTest {
         val models = build.resolve("build/kotachi/model").listDirectoryEntries().map { it.name }.sorted()
         assertEquals(listOf("_root.json", "app.json", "core.json"), models)
     }
+
+    @Test
+    fun `kotachiFix refuses a build git does not track, and a dry run changes nothing`() {
+        copyFixture()
+        val sources = build.resolve("app/src/main/kotlin")
+        val before = snapshot(sources)
+
+        val refused = runner("kotachiFix", "--only=unwired-code").buildAndFail()
+        val dryRun = runner("kotachiFix", "--only=unwired-code", "--preview", "--allow-dirty").build()
+
+        assertTrue("pass --allow-dirty to fix anyway" in refused.output, refused.output)
+        assertTrue("kotachi could not fix this build" in refused.output, refused.output)
+        assertTrue("kotachi: would fix " in dryRun.output, dryRun.output)
+        assertTrue("the `kotachiCheck` task lists them" in dryRun.output, dryRun.output)
+        assertEquals(before, snapshot(sources))
+    }
+
+    private fun snapshot(dir: Path): Map<String, String> =
+        dir.toFile().walk().filter { it.isFile }.associate { it.path to it.readText() }
+
+    /** The CLI's report, which names the CLI's fix command where the plugin names its task. */
+    private fun expectedReport(): String =
+        FIXTURE.resolve("expected.txt").readText().replace("`kotachi fix` can", "the `kotachiFix` task can")
 
     private fun runner(vararg args: String): GradleRunner = GradleRunner.create()
         .withProjectDir(build.toFile())

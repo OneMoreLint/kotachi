@@ -37,3 +37,4 @@ error[unwired-code]: function `testedOnly` is only referenced from tests (1 refe
    = legit if: it is a deliberate test seam; then annotate it `@VisibleForTesting`
 
 4 findings in 2 files
+kotachi: `kotachi fix` can fix 1 of them by itself
