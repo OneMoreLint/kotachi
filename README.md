@@ -72,7 +72,7 @@ Apply the plugin in `settings.gradle.kts`; nothing else needs installing:
 
 ```kotlin
 plugins {
-    id("io.github.onemorelint.kotachi") version "0.5.0"
+    id("io.github.onemorelint.kotachi") version "0.6.0"
 }
 ```
 
