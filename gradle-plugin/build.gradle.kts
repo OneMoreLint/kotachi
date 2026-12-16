@@ -24,8 +24,8 @@ gradlePlugin {
     vcsUrl.set("https://github.com/OneMoreLint/kotachi.git")
     plugins {
         create("kotachi") {
-            id = "io.github.onemorelint.kotachi"
-            implementationClass = "io.github.onemorelint.kotachi.gradle.KotachiPlugin"
+            id = "io.pfaulabs.kotachi"
+            implementationClass = "io.pfaulabs.kotachi.gradle.KotachiPlugin"
             displayName = "kotachi"
             description = "Deterministic whole-program Kotlin linter against AI slop: dead code, overwide " +
                 "contracts, blocking calls in coroutines. Adds kotachiCheck to every check."
@@ -52,7 +52,7 @@ val pluginInfo = tasks.register("pluginInfo") {
     inputs.property("sha256", sha)
     outputs.dir(out)
     doLast {
-        val file = out.get().file("io/github/onemorelint/kotachi/gradle/kotachi-plugin.properties").asFile
+        val file = out.get().file("io/pfaulabs/kotachi/gradle/kotachi-plugin.properties").asFile
         file.parentFile.mkdirs()
         file.writeText("version=$version\nsha256=${sha.get()}\n")
     }
@@ -67,9 +67,9 @@ sourceSets.main {
 
 // The init script the CLI passes with --init-script; the plugin applies the same file.
 tasks.processResources {
-    val initScript = "cli/src/main/resources/io/github/onemorelint/kotachi/kotachi-model.init.gradle"
+    val initScript = "cli/src/main/resources/io/pfaulabs/kotachi/kotachi-model.init.gradle"
     from(isolated.rootProject.projectDirectory.file(initScript)) {
-        into("io/github/onemorelint/kotachi/gradle")
+        into("io/pfaulabs/kotachi/gradle")
     }
 }
 

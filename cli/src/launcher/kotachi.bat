@@ -44,7 +44,7 @@ if not defined ERR_DIR set "ERR_DIR=%SystemRoot%\Temp"
 set "EXTRA_OPTS=%KOTACHI_OPTS%"
 
 rem Clear launcher variables before starting the JVM so the user's build never sees them.
-set "KOTACHI_OPTS=" & set "KOTACHI_JAVA_HOME=" & set "KOTACHI_HOME_DIR=" & set "JAVA_CMD=" & set "JAVA_SPEC=" & set "JAVA_MAJOR=" & set "UNSAFE_OPT=" & set "EXTRA_OPTS=" & set "ERR_DIR=" & "%JAVA_CMD%" -Xss16m -XX:+UseParallelGC "-XX:ErrorFile=%ERR_DIR%\kotachi-hs_err_pid%%p.log" %UNSAFE_OPT% %EXTRA_OPTS% -cp "%KOTACHI_HOME_DIR%\lib\kotachi-classpath.jar" io.github.onemorelint.kotachi.MainKt %*
+set "KOTACHI_OPTS=" & set "KOTACHI_JAVA_HOME=" & set "KOTACHI_HOME_DIR=" & set "JAVA_CMD=" & set "JAVA_SPEC=" & set "JAVA_MAJOR=" & set "UNSAFE_OPT=" & set "EXTRA_OPTS=" & set "ERR_DIR=" & "%JAVA_CMD%" -Xss16m -XX:+UseParallelGC "-XX:ErrorFile=%ERR_DIR%\kotachi-hs_err_pid%%p.log" %UNSAFE_OPT% %EXTRA_OPTS% -cp "%KOTACHI_HOME_DIR%\lib\kotachi-classpath.jar" io.pfaulabs.kotachi.MainKt %*
 exit /b %ERRORLEVEL%
 
 :no_java

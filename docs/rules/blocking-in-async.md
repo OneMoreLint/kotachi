@@ -16,7 +16,7 @@ error[blocking-in-async]: suspend function `Service.loadConfig` reaches blocking
    = legit if: this code only ever runs on a dispatcher meant for blocking work; then say so with `// kotachi-ignore[blocking-in-async]: <which dispatcher>`
 ```
 
-Matches resolved symbols (full table in [`BlockingInAsync.kt`](../../cli/src/main/kotlin/io/github/onemorelint/kotachi/rules/BlockingInAsync.kt)): `Thread.sleep`, `runBlocking`, `Thread.join`, `Process.waitFor`, `Future.get`, `CompletableFuture.get/join`, `CountDownLatch.await`, `BlockingQueue.take/put`, `Semaphore.acquire`, `HttpClient.send`, OkHttp `Call.execute`, JDBC, `URL.openStream`, `kotlin.io`/`java.nio.file.Files` I/O, and Bukkit YAML/file config I/O. Follows single-implementation interfaces and resolves dispatchers through `val`s, `+`, and `limitedParallelism`.
+Matches resolved symbols (full table in [`BlockingInAsync.kt`](../../cli/src/main/kotlin/io/pfaulabs/kotachi/rules/BlockingInAsync.kt)): `Thread.sleep`, `runBlocking`, `Thread.join`, `Process.waitFor`, `Future.get`, `CompletableFuture.get/join`, `CountDownLatch.await`, `BlockingQueue.take/put`, `Semaphore.acquire`, `HttpClient.send`, OkHttp `Call.execute`, JDBC, `URL.openStream`, `kotlin.io`/`java.nio.file.Files` I/O, and Bukkit YAML/file config I/O. Follows single-implementation interfaces and resolves dispatchers through `val`s, `+`, and `limitedParallelism`.
 
 ## Fix
 

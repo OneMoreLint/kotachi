@@ -60,4 +60,4 @@ unset KOTACHI_OPTS KOTACHI_JAVA_HOME
 # shellcheck disable=SC2086
 exec "$java_cmd" $jvm_opts "$error_file" $extra_opts \
     -Dkotachi.stdout.tty=$stdout_tty -Dkotachi.stderr.tty=$stderr_tty \
-    -cp "@CLASSPATH@" io.github.onemorelint.kotachi.MainKt "$@"
+    -cp "@CLASSPATH@" io.pfaulabs.kotachi.MainKt "$@"
