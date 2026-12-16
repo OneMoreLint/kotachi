@@ -1,14 +1,8 @@
 # inert-config-field
 
-**Profile:** experimental · **Category:** Dead & hollow layers
+**Profile:** experimental · **Severity:** error · **Category:** Dead & hollow layers · **Precision:** 1.00 (3/3, 95% CI [0.44, 1.00]; < 30 findings)
 
-On the corpus 3 of 3 labeled findings are true (95% Wilson [0.44, 1.00]). The `slop` profile needs at
-least 30.
-
-A setting users can give that changes nothing: a field of a configuration class, or an option of
-a command-line command, that production code loads and never reads. Agents add `timeoutSeconds`
-or `--verbose` with the rest of a feature and never wire it in; users then set it and see nothing
-happen.
+A field of a configuration class or a Clikt CLI option/argument that production loads but never reads — users can configure it and nothing changes.
 
 ```text
 error[inert-config-field]: option `Serve.verbose` is parsed but never read
@@ -19,36 +13,36 @@ error[inert-config-field]: option `Serve.verbose` is parsed but never read
    = evidence: `Serve` is a Clikt command, and production code reaches it
    = evidence: nothing reads `verbose`, in production or tests
    = fix: delete `verbose` (and its key in config files and docs), or read it where the option should take effect
+   = legit if: something kotachi cannot see reads it (reflection, a template, Java, another build); then say so with `// kotachi-ignore[inert-config-field]: <who reads it>`
 ```
 
-Configuration classes are:
+Recognized config types:
+- Spring Boot `@ConfigurationProperties` classes.
+- Clikt commands (`CliktCommand`, `CoreCliktCommand`, etc.) for properties delegated to `option(...)` / `argument(...)`.
+- Classes named `*Config`, `*Configuration`, `*Settings`, `*Options`, `*Properties`, `*Preferences`, or `*Prefs`.
+- Kora config interfaces (`@ConfigSource`, `@ConfigValueExtractor`, `@ConfigMapper`, and nested config interfaces) for zero-arg functions and properties.
 
-- classes annotated with Spring Boot's `@ConfigurationProperties`;
-- Clikt commands (subclasses of `CliktCommand`, `CoreCliktCommand` and the like), whose
-  settings are the properties delegated to `option(...)` and `argument(...)`;
-- classes named `*Config`, `*Configuration`, `*Settings`, `*Options`, `*Properties`,
-  `*Preferences` or `*Prefs`, whose settings are their stored properties.
-- Kora configuration interfaces (`@ConfigSource`, `@ConfigValueExtractor`, and Kora 2's
-  `@ConfigSource` and `@ConfigMapper`) and the interfaces their settings return, whose settings
-  are their zero-argument functions and properties, with a default or not. Kora generates the
-  implementation, so a read through it counts and its own code does not.
-
-A read is any use from code that is not generated, except an assignment and a named argument
-that passes a value in (`ServerConfig(timeoutSeconds = 10)`). A field only tests read is reported,
-and the finding lists those reads.
-
-## When it stays silent
-
-Variants in [`tests/fixtures/inert-config-field/variants/`](../../tests/fixtures/inert-config-field/variants/):
-
-- production code reads the field;
-- production code never reaches the class (that is `unwired-code`'s finding);
-- the field is computed (a custom getter, a delegate), an override, or skipped by serializers
-  (`@Transient`, `@JsonIgnore`);
-- its name or getter appears in Java sources;
-- the class is handed to an `external` (JNI) function, directly or as a property of one: native code reads it;
-- the class is not named or annotated as configuration, or is public API of a published module.
+Assignments and named arguments (`ServerConfig(timeoutSeconds = 10)`) are writes, not reads. Fields read only by tests are still reported (listing those test reads).
 
 ## Fix
 
-Delete the setting and its key in configuration files and docs, or read it where it should take effect.
+Delete the setting (and its config keys/docs), or wire it in where it should take effect.
+
+## When it stays silent
+
+Guards are tested under [`tests/fixtures/inert-config-field/variants/`](../../tests/fixtures/inert-config-field/variants/):
+
+- Any non-generated production code reads the field.
+- Production never reaches the config class (reported by [`unwired-code`](unwired-code.md) instead).
+- Computed/delegated property, `override`, or serializer-skipped (`@Transient`, `@JsonIgnore`).
+- Field name or getter appears in Java sources, or the class is passed to an `external` (JNI) function.
+- Public API of a published module, or class is not recognized as configuration.
+
+## Suppression
+
+```kotlin
+// kotachi-ignore[inert-config-field]: read reflectively by Thymeleaf templates
+val siteTitle: String = "Docs"
+```
+
+Use `// kotachi-ignore-file[inert-config-field]: <reason>` or `@Suppress("kotachi:inert-config-field")` with a `// <reason>` comment.

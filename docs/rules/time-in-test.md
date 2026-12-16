@@ -1,46 +1,42 @@
 # time-in-test
 
-**Profile:** experimental · **Category:** Tests
+**Profile:** experimental · **Severity:** warning · **Category:** Tests · **Precision:** 0.63 (33/52, 95% CI [0.50, 0.75]; below 0.80 bar)
 
-On the corpus 33 of 52 labeled findings are true (precision 0.63, 95% Wilson [0.50, 0.75]); the `slop`
-profile needs 0.80. The false ones wait for a clock kotachi cannot see, such as a database's `CURRENT_TIMESTAMP` or a file's modification time.
-
-Unit tests that depend on the real clock:
-
-- they sleep for real (`Thread.sleep`, `TimeUnit.sleep`, or `delay` outside `runTest`'s
-  virtual time) in a test function that asserts, or
-- they read the real clock (`System.nanoTime`, `currentTimeMillis`, `Instant.now()`,
-  `Clock.System.now()`, `measureTime*`, `markNow`) inside an assertion, also when the reading is
-  nested in another call there (`assertThat(Duration.ofNanos(System.nanoTime() - start))`,
-  `assertTrue(expires.isAfter(Instant.now()))`) or passed along a fluent chain
-  (`assertThat(expires).isAfter(Instant.now().plus(ttl))`).
-
-Such tests are slow, and flaky on a loaded CI machine: the sleep is too short, or the
-measured duration too long.
+Unit tests that sleep on the wall clock (`Thread.sleep`, `TimeUnit.sleep`, or `delay` outside `runTest`) before asserting, or assert against wall-clock readings (`System.nanoTime`, `currentTimeMillis`, `Instant.now()`, `Clock.System.now()`, `measureTime*`, `markNow`).
 
 ```text
-warning[time-in-test]: test code `CacheTest.expires` sleeps for real (`Thread.sleep`) and then asserts
-  --> src/test/kotlin/demo/CacheTest.kt:22:16
-   = evidence: `java.lang.Thread.sleep` at src/test/kotlin/demo/CacheTest.kt:22:16 waits on the wall clock
-   = evidence: assertions in `CacheTest.expires`: src/test/kotlin/demo/CacheTest.kt:23:9
+warning[time-in-test]: test code `CacheTest.blockingDelay` sleeps for real (`delay`) and then asserts
+  --> src/test/kotlin/demo/CacheTest.kt:71:9
+   |
+71 |         delay(10)
+   |         ^^^^^
+   = evidence: `kotlinx.coroutines.delay` at src/test/kotlin/demo/CacheTest.kt:71:9 waits on the wall clock, outside `runTest`'s virtual time
+   = evidence: assertions in `CacheTest.blockingDelay`: src/test/kotlin/demo/CacheTest.kt:72:9
+   = fix: run the test in `runTest { }`, where `delay` skips ahead in virtual time
+   = legit if: the test measures real timing on purpose; then move it to an integration-test source set or add `// kotachi-ignore[time-in-test]: <why>`
 ```
 
-Assertions are the functions of kotlin.test, JUnit, AssertJ, Hamcrest, Truth, Kotest, Strikt
-and MockK (`assert*`, `should*`, `expect*`, `verify`, `fail`).
-
-## When it stays silent
-
-Variants in [`tests/fixtures/time-in-test/variants/`](../../tests/fixtures/time-in-test/variants/):
-
-- `delay` under `runTest` (virtual time), unless moved to `Dispatchers.IO`/`Default`; a suspend helper's `delay` takes its caller's clock;
-- a clock read with an explicit clock argument (`Instant.now(clock)`), or kept outside the assertion (logging);
-- a sleep in the body of a `while`/`do-while` loop, a `for` loop that `break`s or a `repeat` that `return`s, even
-  inside a lambda there: it paces a loop that polls the condition itself;
-- a sleep in a concurrent worker the test starts (`launch { }`, `async { }`, `thread { }`, `Thread { }`, an executor task), or in a callback or object handed to the code under test: it simulates slow work, it does not hold the test up;
-- tests without assertions;
-- source sets and paths named for slow suites: integration, functional, e2e, acceptance, system, perf, benchmark, load, stress, soak, smoke.
+Recognizes assertions from `kotlin.test`, JUnit, AssertJ, Hamcrest, Truth, Kotest, Strikt, and MockK (`assert*`, `should*`, `expect*`, `verify`, `fail`), including nested and fluent assertion chains. Kept in `experimental` because tests waiting for external clocks (e.g. DB `CURRENT_TIMESTAMP` or filesystem mtimes) are indistinguishable statically.
 
 ## Fix
 
-Use `runTest` with `delay`, a `TestTimeSource`, or an injected `Clock`; wait for the
-condition itself (a latch, `join()`) instead of sleeping.
+Use `runTest` with `delay`, `TestTimeSource`, or an injected `Clock`; synchronize on a condition (`CountDownLatch`, `CompletableDeferred`, `join()`) instead of sleeping.
+
+## When it stays silent
+
+Guards are tested under [`tests/fixtures/time-in-test/variants/`](../../tests/fixtures/time-in-test/variants/):
+
+- `delay` inside `runTest` virtual time (unless dispatched to `Dispatchers.IO`/`Default`); suspend helpers inherit their caller's clock.
+- Clock reads passed an explicit clock (`Instant.now(clock)`), or reads outside assertions (e.g. logging).
+- Sleeps pacing a polling loop (`while`/`do-while`, `for` with `break`, `repeat` with `return`, including inside lambdas).
+- Sleeps inside concurrent workers (`launch`, `async`, `thread`, `Thread`, executors) or inside callbacks/fakes handed to the code under test.
+- Tests without assertions, or slow-suite source sets/paths (`integration`, `functional`, `e2e`, `acceptance`, `system`, `perf`, `benchmark`, `load`, `stress`, `soak`, `smoke`).
+
+## Suppression
+
+```kotlin
+// kotachi-ignore[time-in-test]: waits for filesystem mtime granularity
+Thread.sleep(50)
+```
+
+Use `// kotachi-ignore-file[time-in-test]: <reason>` or `@Suppress("kotachi:time-in-test")` with a `// <reason>` comment.
