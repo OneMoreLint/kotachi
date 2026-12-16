@@ -11,7 +11,7 @@ dependencies {
 }
 
 application {
-    mainClass.set("io.github.onemorelint.kotachi.MainKt")
+    mainClass.set("io.pfaulabs.kotachi.MainKt")
     applicationName = "kotachi"
 }
 

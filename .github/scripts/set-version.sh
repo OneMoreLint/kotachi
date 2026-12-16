@@ -56,7 +56,7 @@ esac
 readme=README.md
 [ -f "$readme" ] || fail "No $readme in current directory."
 awk -v version="$version" '
-    /id\("io\.github\.onemorelint\.kotachi"\) version "[^"]*"/ {
+    /id\("io\.pfaulabs\.kotachi"\) version "[^"]*"/ {
         sub(/version "[^"]*"/, "version \"" version "\"")
         replaced = 1
     }

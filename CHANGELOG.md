@@ -6,6 +6,10 @@ All notable changes to `kotachi` are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Renamed the Kotlin/Java packages, Maven group, and Gradle plugin ID from `io.github.onemorelint.kotachi` to `io.pfaulabs.kotachi`.
+
 ## [0.6.0] - 2026-12-15
 
 ### Added

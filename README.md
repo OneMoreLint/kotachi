@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="https://github.com/OneMoreLint/kotachi/releases/latest"><img src="https://img.shields.io/github/v/release/OneMoreLint/kotachi" alt="Latest release"></a>
-  <a href="https://plugins.gradle.org/plugin/io.github.onemorelint.kotachi"><img src="https://img.shields.io/gradle-plugin-portal/v/io.github.onemorelint.kotachi" alt="Gradle plugin"></a>
+  <a href="https://plugins.gradle.org/plugin/io.pfaulabs.kotachi"><img src="https://img.shields.io/gradle-plugin-portal/v/io.pfaulabs.kotachi" alt="Gradle plugin"></a>
   <a href="https://github.com/OneMoreLint/kotachi/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/OneMoreLint/kotachi/ci.yml?label=CI" alt="CI"></a>
   <a href="#getting-started"><img src="https://img.shields.io/badge/Kotlin%202.2%2B-JDK%2017%2B-2f81f7" alt="Analyzes Kotlin 2.2+, runs on JDK 17+"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
@@ -28,7 +28,7 @@ Add the settings plugin to `settings.gradle.kts`:
 
 ```kotlin
 plugins {
-    id("io.github.onemorelint.kotachi") version "0.6.0"
+    id("io.pfaulabs.kotachi") version "0.6.0"
 }
 ```
 
