@@ -145,8 +145,6 @@ jobs:
           # The oldest supported runtime on the oldest hosted Linux image.
           - name: ubuntu-22.04, system Java 17
             os: ubuntu-22.04
-          - name: macos
-            os: macos-latest
           - name: windows
             os: windows-latest
     steps:
@@ -158,11 +156,6 @@ jobs:
         with:
           name: distribution
           path: dist
-      - uses: actions/setup-java@v6
-        if: runner.os == 'macOS'
-        with:
-          distribution: temurin
-          java-version: "17"
       - name: Smoke test (Linux, stripped environment)
         if: runner.os == 'Linux'
         run: |
@@ -176,12 +169,6 @@ jobs:
           # The runner's own JAVA_HOME is Temurin 11, which install.sh rightly refuses; install on the system 17.
           JAVA_HOME="$(dirname "$(dirname "$(readlink -f /usr/bin/java)")")" \
             .github/scripts/test-install.sh "dist/kotachi-${{ inputs.version }}.tar.gz" "${{ inputs.version }}"
-      - name: Smoke test (macOS, Temurin 17)
-        if: runner.os == 'macOS'
-        run: |
-          set -eu
-          export SMOKE_JAVA_HOME="${JAVA_HOME_17_AARCH64:-${JAVA_HOME_17_X64}}"
-          .github/scripts/smoke.sh "dist/kotachi-${{ inputs.version }}.tar.gz" "${{ inputs.version }}"
       - name: Smoke test (Windows launcher)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -210,6 +197,33 @@ jobs:
           if ($missingErr -notmatch 'no Java runtime found') { throw "missing Java was not explained: $missingErr" }
           Remove-Item Env:KOTACHI_JAVA_HOME
           exit 0
+
+  # macOS hosted runners can stall in queue; keep macOS smoke advisory so it never blocks
+  # publishing the platform-independent JVM distribution (already smoke-tested on Linux & Windows).
+  smoke-macos:
+    name: Smoke (macos, optional)
+    needs: prepare
+    runs-on: macos-latest
+    continue-on-error: true
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.base_sha }}
+      - name: Download the distribution
+        uses: actions/download-artifact@v8
+        with:
+          name: distribution
+          path: dist
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Smoke test (macOS, Temurin 17)
+        run: |
+          set -eu
+          export SMOKE_JAVA_HOME="${JAVA_HOME_17_AARCH64:-${JAVA_HOME_17_X64}}"
+          .github/scripts/smoke.sh "dist/kotachi-${{ inputs.version }}.tar.gz" "${{ inputs.version }}"
 
   publish-release:
     name: Commit, tag & GitHub Release
@@ -312,7 +326,7 @@ jobs:
           chmod 600 "${key}"
           echo "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" > "${RUNNER_TEMP}/known_hosts"
           export GIT_SSH_COMMAND="ssh -i ${key} -o IdentitiesOnly=yes -o UserKnownHostsFile=${RUNNER_TEMP}/known_hosts"
-          git clone --depth 1 git@github.com:OneMoreLint/homebrew-tap.git tap
+          git clone --depth 1 "git@github.com:${GITHUB_REPOSITORY%/*}/homebrew-tap.git" tap
           mkdir -p tap/Formula
           cp kotachi.rb tap/Formula/kotachi.rb
           cd tap
