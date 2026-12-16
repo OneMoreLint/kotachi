@@ -6,6 +6,8 @@ All notable changes to `kotachi` are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-16
+
 ### Changed
 
 - Updated repository, Homebrew tap, SARIF/docs, and Gradle Plugin Portal metadata URLs (`website` and `vcsUrl`) to `https://github.com/PfauLabs/kotachi`.
@@ -168,7 +170,8 @@ All notable changes to `kotachi` are documented here. The format follows
   are kept. Java-only modules of the build are read (with their annotation processors' output) so
   Kotlin code that uses them resolves, and the build's Java toolchain is the JDK analyzed against.
 
-[unreleased]: https://github.com/OneMoreLint/kotachi/compare/v0.7.0...HEAD
+[unreleased]: https://github.com/OneMoreLint/kotachi/compare/v0.7.1...HEAD
+[0.7.1]: https://github.com/OneMoreLint/kotachi/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/OneMoreLint/kotachi/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/OneMoreLint/kotachi/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/OneMoreLint/kotachi/compare/v0.4.0...v0.5.0
