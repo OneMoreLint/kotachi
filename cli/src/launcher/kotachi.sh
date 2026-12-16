@@ -5,15 +5,19 @@
 # environment unchanged. Settings reach the JVM as -D options only.
 set -eu
 
-self=$0
-while [ -h "$self" ]; do
-    link=$(readlink "$self")
-    case $link in
-        /*) self=$link ;;
-        *) self=$(dirname "$self")/$link ;;
-    esac
-done
-KOTACHI_HOME_DIR=$(cd "$(dirname "$self")/.." && pwd -P)
+resolve_home() {
+    target=$1
+    while [ -h "$target" ]; do
+        link=$(readlink "$target")
+        case $link in
+            /*) target=$link ;;
+            *) target=$(dirname "$target")/$link ;;
+        esac
+    done
+    cd "$(dirname "$target")/.." && pwd -P
+}
+
+KOTACHI_HOME_DIR=$(resolve_home "$0")
 
 if [ -n "${KOTACHI_JAVA_HOME:-}" ]; then
     java_cmd=$KOTACHI_JAVA_HOME/bin/java
@@ -27,15 +31,7 @@ if [ -z "$java_cmd" ] || [ ! -x "$java_cmd" ]; then
     exit 2
 fi
 
-real_java=$java_cmd
-while [ -h "$real_java" ]; do
-    link=$(readlink "$real_java")
-    case $link in
-        /*) real_java=$link ;;
-        *) real_java=$(dirname "$real_java")/$link ;;
-    esac
-done
-java_home=$(cd "$(dirname "$real_java")/.." && pwd -P)
+java_home=$(resolve_home "$java_cmd")
 spec=
 if [ -r "$java_home/release" ]; then
     spec=$(sed -n 's/^JAVA_VERSION="\([^"]*\)".*/\1/p' "$java_home/release" | head -n 1)

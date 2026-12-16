@@ -17,7 +17,6 @@ import org.jetbrains.kotlin.analysis.api.symbols.KaValueParameterSymbol
 import org.jetbrains.kotlin.kdoc.psi.api.KDoc
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.name.ClassId
-import org.jetbrains.kotlin.psi.KtAnnotated
 import org.jetbrains.kotlin.psi.KtAnnotationEntry
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtCallableDeclaration
@@ -83,12 +82,6 @@ internal class DeclarationPass(private val walker: FileWalker, private val direc
                     }
 
                     if (isBodyLeaf(element)) {
-                        if (element is KtAnnotated) {
-                            for (entry in element.annotationEntries) {
-                                with(directives) { suppression(entry, "declaration") }
-                            }
-                        }
-
                         return
                     }
 
@@ -417,7 +410,7 @@ private fun parentDeclaration(element: KtDeclaration): KtDeclaration? {
     return null
 }
 
-/** Elements whose subtree cannot contain a non-local declaration (expression-level `@Suppress` runs in pass 2). */
+/** Elements whose subtree cannot contain a non-local declaration (their annotations run in pass 2). */
 private fun isBodyLeaf(element: PsiElement): Boolean = when (element) {
     is KtNamedFunction,
     is KtProperty,

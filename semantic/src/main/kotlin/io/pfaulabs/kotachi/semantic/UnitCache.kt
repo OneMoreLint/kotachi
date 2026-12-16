@@ -30,7 +30,6 @@ internal data class CachedUnit(
     val refs: List<Ref>,
     val suppressions: List<Suppression>,
     val stubs: List<Stub>,
-    val stringNames: List<String>,
     val javaIdentifiers: List<String>,
     val resourceNames: List<String>,
     val warnings: List<NullWarning>,
@@ -39,24 +38,20 @@ internal data class CachedUnit(
     val pluginNotes: List<String> = emptyList(),
 )
 
-/** Default on-disk cache root, or null when caching is disabled via `KOTACHI_NO_CACHE=1`. */
-internal fun defaultCacheDir(): Path? {
-    if (System.getenv("KOTACHI_NO_CACHE") == "1") {
-        return null
-    }
-
+/** User-level cache directory for kotachi, outside any analyzed project. */
+fun kotachiCacheRoot(): Path {
     val explicit = System.getenv("KOTACHI_CACHE_DIR")?.takeIf { it.isNotBlank() }
     if (explicit != null) {
-        return Path.of(explicit, "units")
+        return Path.of(explicit)
     }
 
     val xdg = System.getenv("XDG_CACHE_HOME")?.takeIf { it.isNotBlank() }
-    return if (xdg != null) {
-        Path.of(xdg, "kotachi", "units")
-    } else {
-        Path.of(System.getProperty("user.home"), ".cache", "kotachi", "units")
-    }
+    return if (xdg != null) Path.of(xdg, "kotachi") else Path.of(System.getProperty("user.home"), ".cache", "kotachi")
 }
+
+/** Default on-disk unit cache root, or null when caching is disabled via `KOTACHI_NO_CACHE=1`. */
+internal fun defaultCacheDir(): Path? =
+    if (System.getenv("KOTACHI_NO_CACHE") == "1") null else kotachiCacheRoot().resolve("units")
 
 /** Reads and writes per-unit [CachedUnit] JSON files outside the analyzed project. */
 internal class UnitCache(cacheRoot: Path, repoRoot: Path) {
@@ -81,7 +76,7 @@ internal class UnitCache(cacheRoot: Path, repoRoot: Path) {
         try {
             Files.createDirectories(repoDir)
             val target = unitFile(unit.unitId)
-            val prefix = "${sha256Hex(unit.unitId).take(HASH_PREFIX_LENGTH)}-"
+            val prefix = "${target.fileName.toString().removeSuffix(".json")}-"
             val tmp = Files.createTempFile(repoDir, prefix, ".tmp")
             try {
                 Files.writeString(tmp, CACHE_JSON.encodeToString(unit))
@@ -90,20 +85,19 @@ internal class UnitCache(cacheRoot: Path, repoRoot: Path) {
                 } catch (_: AtomicMoveNotSupportedException) {
                     Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING)
                 }
-            } catch (@Suppress("TooGenericExceptionCaught") e: Throwable) {
+            } finally {
                 try {
                     Files.deleteIfExists(tmp)
                 } catch (_: IOException) {
                     // Best-effort cleanup of temp file.
                 }
-                throw e
             }
         } catch (_: IOException) {
             // Cache writes are best-effort; a read-only cache directory never fails analysis.
         }
     }
 
-    fun unitFile(unitId: String): Path = repoDir.resolve("${sha256Hex(unitId).take(HASH_PREFIX_LENGTH)}.json")
+    private fun unitFile(unitId: String): Path = repoDir.resolve("${sha256Hex(unitId).take(HASH_PREFIX_LENGTH)}.json")
 }
 
 /** Computes transitive SHA-256 fingerprints over every input that affects a unit's extracted facts. */
@@ -119,13 +113,12 @@ internal class UnitFingerprinter(root: Path, private val model: ProjectModel, pr
             own[unit.id] = ownFingerprint(unit, sessionFp, commonOrder)
         }
 
-        val unitIds = orderedUnits.map { it.id }.toSortedSet()
         val transitive = TreeMap<String, String>()
         for (unit in orderedUnits) {
             val hasher = Hasher()
             hasher.field("own", own.getValue(unit.id))
             for (dep in (unit.dependencies + unit.friends).toSortedSet()) {
-                if (dep in unitIds) {
+                if (dep in own) {
                     hasher.field("dep", dep)
                     hasher.field("depFp", transitive[dep] ?: own.getValue(dep))
                 }
@@ -328,7 +321,6 @@ internal fun mergeCachedUnits(
         cached.stubs.forEach { stubs[it.decl] = it }
         javaIdentifiers += cached.javaIdentifiers
         resourceNames += cached.resourceNames
-        resourceNames += cached.stringNames
         warnings += cached.warnings
         notes += cached.notes
         neutralErrors += cached.neutralErrors
@@ -365,14 +357,13 @@ internal fun buildDirtyUnits(
     val unitByPath = TreeMap<String, String>()
     walker.fileFacts.values.forEach { unitByPath[it.path] = it.unit }
     val filesByUnitId = walker.fileFacts.values.groupBy { it.unit }
-    val declsByUnitId = walker.decls.values.groupBy { it.unit }
+    val declsByUnitId = walker.decls.values.filter { it.unit in plan.dirtyUnits }.groupBy { it.unit }
     val refsByUnitId = walker.refs.groupBy { unitByPath[it.pos.file] }
     val suppressionsByUnitId = walker.suppressions.values.groupBy { unitByPath[it.pos.file] }
     val stubsByUnitId = walker.stubs.values.groupBy { unitByPath[it.pos.file] }
 
     return plan.dirtyUnits.map { unitId ->
         val unit = walker.unitById.getValue(unitId)
-        val unitStrings = stringNamesByUnit[unitId].orEmpty()
         CachedUnit(
             formatVersion = FACTS_FORMAT_VERSION,
             fingerprint = plan.fingerprints[unitId].orEmpty(),
@@ -382,9 +373,8 @@ internal fun buildDirtyUnits(
             refs = refsByUnitId[unitId].orEmpty(),
             suppressions = suppressionsByUnitId[unitId].orEmpty(),
             stubs = stubsByUnitId[unitId].orEmpty(),
-            stringNames = unitStrings.toList(),
             javaIdentifiers = scanUnitJavaIdentifiers(walker.root, unit),
-            resourceNames = scanUnitResourceNames(walker.root, unit),
+            resourceNames = scanUnitResourceNames(walker.root, unit, stringNamesByUnit[unitId].orEmpty()),
             warnings = diagnostics.warningsByUnit[unitId].orEmpty(),
             neutralErrors = diagnostics.neutralByUnit[unitId] ?: 0,
             notes = sessionNotes.byUnit[unitId].orEmpty(),

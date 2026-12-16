@@ -211,8 +211,8 @@ private fun literalEnd(text: String, start: Int): Int {
 internal fun isScannedResource(path: Path): Boolean =
     Files.size(path) < MAX_SCANNED_RESOURCE_BYTES && path.extension !in BINARY_EXTENSIONS
 
-internal fun scanUnitResourceNames(root: Path, unit: UnitModel): List<String> {
-    val names = HashSet<String>() // determinism: lookup only
+internal fun scanUnitResourceNames(root: Path, unit: UnitModel, stringNames: Set<String> = emptySet()): List<String> {
+    val names = HashSet<String>(stringNames) // determinism: lookup only
     names += unit.referencedNames
     for (resourceRoot in unit.resourceRoots) {
         walkSorted(root.resolve(resourceRoot))

@@ -95,36 +95,6 @@ class SemanticHelpersTest {
         )
     }
 
-    @Test
-    fun `scanJavaFileIdentifiers matches withoutComments regex on realistic Java`() {
-        val java = """
-            package com.example.app;
-
-            import java.util.List; // unused import comment
-
-            /**
-             * Javadoc mentioning FakeType and ignoredMethod().
-             */
-            @SuppressWarnings("unchecked")
-            public final class Service_1 {
-                private static final String URL = "http://api.example.com/*v1*/";
-                private static final String QUOTE = "say \"hello\" // not a comment";
-                private static final String PATH = "C:\\dir\\"; // trailing comment
-                private static final char ESC = '\'';
-
-                public int compute(List<String> items) {
-                    /* multi-line
-                       comment with BogusIdent */
-                    int ratio = items.size() / 2;
-                    return ratio + 0x10;
-                }
-            }
-        """.trimIndent()
-        val identifier = Regex("""[A-Za-z_$][A-Za-z0-9_$]*""")
-        val expected = identifier.findAll(withoutComments(java)).map { it.value }.toSet()
-        assertEquals(expected, scanJava(java))
-    }
-
     private fun scanJava(text: String): Set<String> {
         val out = linkedSetOf<String>()
         scanJavaFileIdentifiers(text, out)

@@ -516,28 +516,28 @@ private class LibraryGroup(val target: JvmTarget, val index: Int, val jars: Set<
  * `(jvmTarget, jar)` binary root is indexed once across the session.
  */
 private fun partitionLibraries(orderedUnits: List<UnitModel>): List<LibraryGroup> {
-    val usersByTargetAndJar = TreeMap<String, TreeMap<String, TreeSet<String>>>()
+    val usersByTargetAndJar = TreeMap<JvmTarget, TreeMap<String, TreeSet<String>>>(compareBy { it.description })
     for (unit in orderedUnits) {
-        val targetDesc = jvmTarget(unit).description
-        val jarMap = usersByTargetAndJar.getOrPut(targetDesc) { TreeMap() }
-        for (jar in unit.classpath.filter { Files.exists(Path.of(it)) }.toSortedSet()) {
+        val jarMap = usersByTargetAndJar.getOrPut(jvmTarget(unit)) { TreeMap() }
+        for (jar in unit.classpath) {
             jarMap.getOrPut(jar) { TreeSet() }.add(unit.id)
         }
     }
 
     val result = ArrayList<LibraryGroup>()
-    for ((targetDesc, jarMap) in usersByTargetAndJar) {
-        val target = JvmTarget.fromString(targetDesc) ?: JvmTarget.DEFAULT
-        val groups = TreeMap<String, TreeSet<String>>()
-        val usersByGroup = TreeMap<String, TreeSet<String>>()
+    for ((target, jarMap) in usersByTargetAndJar) {
+        val groups = TreeMap<String, Pair<TreeSet<String>, TreeSet<String>>>()
         for ((jar, unitIds) in jarMap) {
+            if (!Files.exists(Path.of(jar))) {
+                continue
+            }
+
             val groupKey = unitIds.joinToString("\u0000")
-            groups.getOrPut(groupKey) { TreeSet() }.add(jar)
-            usersByGroup.putIfAbsent(groupKey, unitIds)
+            groups.getOrPut(groupKey) { TreeSet<String>() to unitIds }.first.add(jar)
         }
 
-        for ((index, entry) in groups.entries.withIndex()) {
-            result += LibraryGroup(target, index, entry.value, usersByGroup.getValue(entry.key))
+        for ((index, entry) in groups.values.withIndex()) {
+            result += LibraryGroup(target, index, entry.first, entry.second)
         }
     }
 

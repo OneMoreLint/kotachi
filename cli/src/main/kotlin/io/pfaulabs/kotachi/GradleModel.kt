@@ -2,6 +2,7 @@ package io.pfaulabs.kotachi
 
 import io.pfaulabs.kotachi.semantic.ProjectModel
 import io.pfaulabs.kotachi.semantic.UnitModel
+import io.pfaulabs.kotachi.semantic.kotachiCacheRoot
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -117,7 +118,7 @@ class GradleModelLoader(private val buildRoot: Path, private val progress: Progr
         }
 
         val runner = gradleCommand()
-        val cache = cacheRoot()
+        val cache = kotachiCacheRoot()
         val initScript = installInitScript(cache)
         val modelDir = prepareModelDir(cache, buildRoot)
         val command = runner +
@@ -434,20 +435,6 @@ fun runProcess(command: List<String>, dir: Path): ProcessResult {
     reader.join()
 
     return ProcessResult(process.waitFor(), stdout, stderr)
-}
-
-private fun cacheRoot(): Path {
-    val explicit = System.getenv("KOTACHI_CACHE_DIR")?.takeIf { it.isNotBlank() }
-    if (explicit != null) {
-        return Path.of(explicit)
-    }
-
-    val xdg = System.getenv("XDG_CACHE_HOME")?.takeIf { it.isNotBlank() }
-    if (xdg != null) {
-        return Path.of(xdg, "kotachi")
-    }
-
-    return Path.of(System.getProperty("user.home"), ".cache", "kotachi")
 }
 
 private fun installInitScript(cache: Path): Path {

@@ -78,7 +78,6 @@ internal class ReferencePass(
     fun KaSession.references(file: KtFile) {
         val unit = walker.unitById.getValue(walker.unitOfFile.getValue(file))
         val scope = FileScope(unit, walker.fileFacts.getValue(walker.relPath(file)).isGenerated)
-        val fileHasSuppress = "Suppress" in file.text
         val directCalls = IdentityHashMap<KtCallExpression, Boolean>() // determinism: lookup only
         file.accept(
             object : PsiRecursiveElementWalkingVisitor() {
@@ -96,10 +95,10 @@ internal class ReferencePass(
                             return
                         }
 
-                        is KtAnnotationEntry -> if (fileHasSuppress && element.parent !is KtFileAnnotationList) {
-                            if (walker.pos(element).toString() !in walker.suppressions) {
-                                with(directives) { suppression(element, "declaration") }
-                            }
+                        is KtAnnotationEntry -> if (element.parent !is KtFileAnnotationList &&
+                            walker.pos(element).toString() !in walker.suppressions
+                        ) {
+                            with(directives) { suppression(element, "declaration") }
                         }
 
                         is KtStringTemplateExpression -> recordStringNames(element, walker.stringNames)
@@ -318,7 +317,6 @@ private fun recordStringNames(element: KtStringTemplateExpression, stringNames: 
 /** Non-KDoc PSI elements that can carry a [KtReference] (excluding `KtLabelReferenceExpression`, local jumps only). */
 private fun isReferenceable(element: PsiElement): Boolean = when (element) {
     is KtNameReferenceExpression,
-    is KtCallExpression,
     is KtOperationReferenceExpression,
     is KtArrayAccessExpression,
     is KtValueArgument,
