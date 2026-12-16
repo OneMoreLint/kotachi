@@ -78,16 +78,16 @@ Every batch is verified by kotachi's K2 frontend; any breaking edit is bisected 
 
 Every diagnostic carries `evidence`, a concrete `fix`, `legit_if`, a ready-to-paste `suppress` comment, and a line-free `fingerprint` — so an agent repairs the code instead of muting warnings.
 
-Install the [Pfau Labs agent plugin](https://github.com/PfauLabs/agent-plugins) once for Claude Code, Codex, and Antigravity (covers `tsuka`, `korsai`, `kotachi`, and `jakiri`):
+Install the [Pfau Labs agent plugin](https://github.com/PfauLabs/linters-agent-plugins) once for Claude Code, Codex, and Antigravity (covers `tsuka`, `korsai`, `kotachi`, and `jakiri`):
 
 ```bash
 # Claude Code
-claude plugin install onemorelint --marketplace PfauLabs/agent-plugins
+claude plugin install deslop-linters --marketplace PfauLabs/linters-agent-plugins
 # Codex
-codex plugin marketplace add PfauLabs/agent-plugins
-codex plugin add onemorelint@onemorelint
+codex plugin marketplace add PfauLabs/linters-agent-plugins
+codex plugin add deslop-linters@deslop-linters
 # Antigravity
-agy plugin install https://github.com/PfauLabs/agent-plugins
+agy plugin install https://github.com/PfauLabs/linters-agent-plugins
 ```
 
 Without the plugin, add one line to your `AGENTS.md` or `CLAUDE.md`:
