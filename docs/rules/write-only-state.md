@@ -1,13 +1,8 @@
 # write-only-state
 
-**Profile:** experimental · **Category:** State
+**Profile:** experimental · **Severity:** error · **Category:** State · **Precision:** 1.00 (6/6, 95% CI [0.61, 1.00]; < 30 findings) · **Autofix:** yes
 
-On the corpus 6 of 6 labeled findings are true (95% Wilson [0.61, 1.00]). The `slop` profile needs at
-least 30.
-
-A `var` the program assigns and never reads, tests included. Every assignment is dead work, and
-the property suggests state that something depends on when nothing does. Agents add such fields
-"for later": a `lastSyncTime` set after each sync, a `retryCount` incremented and never checked.
+A mutable `var` property assigned in code and never read anywhere in the program, tests included.
 
 ```text
 error[write-only-state]: `Tracker.lastEvent` is assigned but never read
@@ -18,33 +13,32 @@ error[write-only-state]: `Tracker.lastEvent` is assigned but never read
    = evidence: 1 production assignment: src/main/kotlin/demo/Tracker.kt:11:9
    = evidence: no read, call or `::` reference to `Tracker.lastEvent` anywhere in the program, tests included
    = fix: delete `lastEvent` and its 1 assignment; if the value should matter, read it where it does
+   = legit if: something kotachi cannot see reads it (reflection, a serializer, Java, a debugger); then say so with `// kotachi-ignore[write-only-state]: <who reads it>`
 ```
 
-`x += 1`, `x++` and `x--` count as assignments only: their implicit read feeds the assignment.
-An increment whose result is used (`"worker-${count++}"`) is a read. One that ends a lambda is the
-lambda's result, which is used only if the call's result is: `synchronized(lock) { hits++ }` and
-`key?.let { misses++ }` as statements assign and read nothing. A named argument
-(`Holder(x = 1)`) passes a value in and is not a read either.
-
-## When it stays silent
-
-Variants in [`tests/fixtures/write-only-state/variants/`](../../tests/fixtures/write-only-state/variants/):
-
-- any code reads it, tests included;
-- it has a custom setter or getter, or a delegate (`by Delegates.observable`, `by mutableStateOf`);
-- it is an override, open or abstract (an interface property included: its implementation stores and reads it), `const`, or `expect`/`actual`/`external`;
-- it is a constructor property of a data class (`equals`, `hashCode`, `toString` and `componentN` read it);
-- it has a framework annotation (`@Inject`, `@Value`), or its class has one that reads fields (ORM entities, serializable DTOs). A dependency injector's class annotation (`@Component`, `@Service`, `@Singleton`, Kora's `@Component`/`@Root`, Koin's `@Single`/`@Factory`, `@HiltViewModel`) does not count: the injector constructs the class and reads none of its state. Nor does an annotation the project declares that nothing reads;
-- its name or getter appears in Java sources, or it is public API of a published module.
-
-`x = x + 1` reads `x` in a separate expression, so syntactic write detection counts it as a read (a known
-limitation compared with `x += 1`).
+`x += 1`, `x++`, `x--` (when used as statements, including at the end of statement-only lambdas like `synchronized(lock) { hits++ }`), and named arguments (`Holder(x = 1)`) count as writes only. Using an increment's value (`"worker-${count++}"`) counts as a read. *Known limitation:* `x = x + 1` counts the RHS `x` as a read.
 
 ## Fix
 
-Delete the property and its assignments, or read it where the value was meant to matter.
+Delete the property and its assignments, or read the stored value where intended.
 
-`kotachi fix` deletes them when that deletes nothing that runs: the initializer and every assigned value are
-constants or names (`= 0`, `= Mode.IDLE`, `this.count += 1`, `count++`), and each assignment is a statement
-of its own, not the result of a lambda. An assignment of a call's result (`= System.nanoTime()`) stays for a
-person to judge.
+**Autofix:** `kotachi fix` deletes the property and every assignment when both the initializer and each assigned value are pure (constants or names like `= 0`, `= Mode.IDLE`, `count++`) and every assignment is a standalone statement. Side-effecting assignments (`= System.nanoTime()`) are left for a person.
+
+## When it stays silent
+
+Guards are tested under [`tests/fixtures/write-only-state/variants/`](../../tests/fixtures/write-only-state/variants/):
+
+- Any read, call, or `::` reference exists (tests included).
+- Custom getter/setter, delegate (`by mutableStateOf`, `by Delegates.observable`), `override`, `open`, `abstract`, interface property, `const`, or `expect`/`actual`/`external`.
+- Constructor property of a `data` class (`equals`/`hashCode`/`toString`/`componentN` read it).
+- Framework-annotated property (`@Inject`, `@Value`) or property of a state-reading framework class (ORM entities, serializable DTOs). DI constructor-only class annotations (`@Component`, `@Service`, `@Singleton`, Kora `@Component`/`@Root`, Koin `@Single`/`@Factory`, `@HiltViewModel`) and unreferenced project-local annotations do not suppress it.
+- Referenced from Java sources, or public API of a published module.
+
+## Suppression
+
+```kotlin
+// kotachi-ignore[write-only-state]: inspected via JMX / debugger dump
+private var lastSyncAt: Long = 0L
+```
+
+Use `// kotachi-ignore-file[write-only-state]: <reason>` or `@Suppress("kotachi:write-only-state")` with a `// <reason>` comment.

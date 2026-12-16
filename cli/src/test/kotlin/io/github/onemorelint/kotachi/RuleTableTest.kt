@@ -16,8 +16,8 @@ class RuleTableTest {
     fun `every rule has a docs page, a fixture and a README row`() {
         val readme = root.resolve("README.md").readText()
         val problems = ArrayList<String>()
-        if ("<a href=\"#rules\">Rules (${RULES.size})</a>" !in readme) {
-            problems += "README.md: navigation link does not say `Rules (${RULES.size})`"
+        if ("**${RULES.size} rules**" !in readme) {
+            problems += "README.md: rule catalog does not say `**${RULES.size} rules**`"
         }
 
         for (rule in RULES.map { it.meta }) {

@@ -1,13 +1,8 @@
 # single-impl-abstraction
 
-**Profile:** experimental · **Category:** Hollow layers
+**Profile:** experimental · **Severity:** warning · **Category:** Hollow layers · **Precision:** 1.00 (8/8, 95% CI [0.68, 1.00]; < 30 findings)
 
-On the corpus 8 of 8 labeled findings are true, and 1 more is unsure (95% Wilson [0.68, 1.00]). The
-`slop` profile needs at least 30.
-
-An interface or abstract class with exactly one implementation, a class or object in the same
-Gradle project, and no test double. Every reader pays for the indirection; nothing uses it. Agents
-write `FooService` next to `FooServiceImpl` by default, for a second implementation that never comes.
+An interface or abstract class with exactly one concrete implementation in the same Gradle project and no test double (`FooService` + `FooServiceImpl` indirection that nothing uses).
 
 ```text
 warning[single-impl-abstraction]: interface `UserRepository` has one implementation, `UserRepositoryImpl`, and no test double
@@ -17,29 +12,29 @@ warning[single-impl-abstraction]: interface `UserRepository` has one implementat
   |           ^^^^^^^^^^^^^^
    = evidence: the only implementation: `UserRepositoryImpl` at src/main/kotlin/demo/Services.kt:8:7, in the same Gradle project
    = evidence: no other class, object or object expression implements `UserRepository`, in production or tests, and no test mocks it
-   = fix: delete interface `UserRepository` and use `UserRepositoryImpl` directly (rename it to `UserRepository` if that name reads better); …
+   = fix: delete interface `UserRepository` and use `UserRepositoryImpl` directly (rename it to `UserRepository` if that name reads better)
+   = legit if: something kotachi cannot see implements it (Java, generated code, another build), or it marks a deliberate seam; then add `// kotachi-ignore[single-impl-abstraction]: <why>`
 ```
-
-A test double is a class or object in test code that implements it, a mock of it
-(`mockk<T>()`, `mock(T::class.java)`, `spyk`, `Mockito.spy`), or a test field annotated
-`@MockK`, `@Mock`, `@MockBean` or `@SpyK` of its type.
-
-## When it stays silent
-
-Variants in [`tests/fixtures/single-impl-abstraction/variants/`](../../tests/fixtures/single-impl-abstraction/variants/)
-and the [`across-modules`](../../tests/fixtures/single-impl-abstraction/across-modules/) case:
-
-- it has a second implementation, an object expression included;
-- tests implement it or mock it;
-- its only implementation is an object expression (a function with names), or is itself open,
-  abstract or an interface (a hierarchy);
-- the implementation lives in another Gradle project (an inverted dependency between modules);
-- it is a `fun interface` (lambdas implement it), `sealed`, or `expect`/`actual`/`external`;
-- it has a framework annotation, its name appears in Java sources or in a resource
-  (service loaders), or it is public API of a published module.
 
 ## Fix
 
-Delete the interface and use the implementation directly, renamed if its name reads better;
-merge an abstract class into its only subclass. Extract the abstraction again when a second
-implementation appears.
+Delete the interface and use the implementation directly (rename it if the interface name reads better), or merge an abstract class into its sole subclass. Extract the abstraction again when a second implementation appears.
+
+## When it stays silent
+
+Guards are tested under [`tests/fixtures/single-impl-abstraction/variants/`](../../tests/fixtures/single-impl-abstraction/variants/) and [`across-modules/`](../../tests/fixtures/single-impl-abstraction/across-modules/):
+
+- Has a second implementation (including an object expression).
+- Tests implement or mock it (`mockk<T>()`, `mock(T::class.java)`, `spyk`, `Mockito.spy`, or `@MockK`/`@Mock`/`@MockBean`/`@SpyK` fields).
+- Its sole implementation is an object expression, or is itself `open`, `abstract`, or an interface.
+- The implementation lives in another Gradle project (module boundary / dependency inversion).
+- `fun interface`, `sealed`, `expect`/`actual`/`external`, framework-annotated, referenced from Java or resources (service loaders), or public API of a published module.
+
+## Suppression
+
+```kotlin
+// kotachi-ignore[single-impl-abstraction]: seam for external plugin implementations
+interface PaymentGateway
+```
+
+Use `// kotachi-ignore-file[single-impl-abstraction]: <reason>` or `@Suppress("kotachi:single-impl-abstraction")` with a `// <reason>` comment.

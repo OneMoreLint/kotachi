@@ -1,12 +1,35 @@
 # long-file
 
-**Profile:** architecture · **Category:** Architecture
+**Profile:** architecture · **Severity:** warning · **Category:** Architecture
 
-Production Kotlin files with more than 800 lines of code. Blank lines and lines that hold
-only comments, KDoc included, do not count; generated files and test code are skipped.
+Production Kotlin files with more than 800 lines of code (excluding blank lines and comment-only lines).
 
-In `architecture` because a long file is sometimes one cohesive unit (a parser, a table of data).
+```text
+warning[long-file]: `Constants.kt` has 802 lines of code (limit 800)
+ --> src/main/kotlin/demo/Constants.kt:1:1
+  |
+1 | package demo
+  | ^
+   = evidence: 801 top-level declarations in this file
+   = fix: split the file along the responsibilities it mixes
+   = legit if: the file is one cohesive unit (a parser, a table of data); then add `// kotachi-ignore-file[long-file]: <why>`
+```
+
+## Fix
+
+Split the file along the responsibilities it mixes.
+
+## When it stays silent
+
 Fixture: [`tests/fixtures/long-file/`](../../tests/fixtures/long-file/).
 
-**Fix:** split the file along the responsibilities it mixes, or say why it is one unit with
-`// kotachi-ignore-file[long-file]: <why>` or `@file:Suppress("kotachi:long-file")` under a comment saying why.
+- Blank lines and comment-only lines (including KDoc) do not count toward the 800-line limit.
+- Test files and generated files are skipped.
+
+## Suppression
+
+```kotlin
+// kotachi-ignore-file[long-file]: cohesive single-pass protocol parser
+```
+
+`@file:Suppress("kotachi:long-file")` works the same with a `// <reason>` comment on the line above.
