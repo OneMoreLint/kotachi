@@ -6,6 +6,10 @@ All notable changes to `kotachi` are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Updated repository, Homebrew tap, SARIF/docs, and Gradle Plugin Portal metadata URLs (`website` and `vcsUrl`) to `https://github.com/PfauLabs/kotachi`.
+
 ## [0.7.0] - 2026-12-16
 
 ### Changed
