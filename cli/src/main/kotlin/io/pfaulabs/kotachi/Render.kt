@@ -181,7 +181,7 @@ object SarifRenderer {
                             put("name", "kotachi")
                             put("version", Version.current)
                             put("semanticVersion", Version.current)
-                            put("informationUri", "https://github.com/OneMoreLint/kotachi")
+                            put("informationUri", "https://github.com/PfauLabs/kotachi")
                             putJsonArray("rules") {
                                 for (rule in rules) {
                                     addJsonObject {

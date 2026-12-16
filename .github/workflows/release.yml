@@ -311,8 +311,8 @@ jobs:
           .github/scripts/homebrew-formula.sh "${{ inputs.version }}" \
             "$(sha256sum "dist/kotachi-${{ inputs.version }}.tar.gz" | cut -d ' ' -f 1)" > kotachi.rb
           cat kotachi.rb
-      # A write deploy key on OneMoreLint/homebrew-tap; GitHub's host key is pinned rather than trusted on first use.
-      - name: Push the formula to OneMoreLint/homebrew-tap
+      # A write deploy key on PfauLabs/homebrew-tap; GitHub's host key is pinned rather than trusted on first use.
+      - name: Push the formula to PfauLabs/homebrew-tap
         env:
           TAP_DEPLOY_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
           VERSION: ${{ inputs.version }}

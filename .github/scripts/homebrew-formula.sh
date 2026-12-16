@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Prints the Homebrew formula for one release, for OneMoreLint/homebrew-tap.
+# Prints the Homebrew formula for one release, for PfauLabs/homebrew-tap.
 #
 #   homebrew-formula.sh 0.1.0 <sha256 of kotachi-0.1.0.tar.gz>
 #
@@ -24,8 +24,8 @@ printf '%s' "$sha" | grep -Eq '^[0-9a-f]{64}$' || {
 cat <<RUBY
 class Kotachi < Formula
   desc "Whole-program linter for Kotlin that finds structural slop"
-  homepage "https://github.com/OneMoreLint/kotachi"
-  url "https://github.com/OneMoreLint/kotachi/releases/download/v${version}/kotachi-${version}.tar.gz"
+  homepage "https://github.com/PfauLabs/kotachi"
+  url "https://github.com/PfauLabs/kotachi/releases/download/v${version}/kotachi-${version}.tar.gz"
   sha256 "${sha}"
   license "MIT"
 

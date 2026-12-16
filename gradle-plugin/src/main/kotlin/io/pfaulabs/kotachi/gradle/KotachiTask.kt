@@ -221,7 +221,7 @@ abstract class KotachiTask : DefaultTask() {
     }
 
     private companion object {
-        const val RELEASES = "https://github.com/OneMoreLint/kotachi/releases/download"
+        const val RELEASES = "https://github.com/PfauLabs/kotachi/releases/download"
         const val CLASSPATH_JAR = "lib/kotachi-classpath.jar"
         const val MEGABYTE = 1024 * 1024
         const val UNSAFE_WARNING_JAVA = 23

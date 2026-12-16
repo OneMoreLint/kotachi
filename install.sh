@@ -1,7 +1,7 @@
 #!/bin/sh
 # Installs kotachi from GitHub Releases.
 #
-#   curl -LsSf https://github.com/OneMoreLint/kotachi/releases/latest/download/install.sh | sh
+#   curl -LsSf https://github.com/PfauLabs/kotachi/releases/latest/download/install.sh | sh
 #
 # Settings (environment):
 #   KOTACHI_VERSION      version to install, without the leading v (default: the latest release)
@@ -16,7 +16,7 @@
 # It only ever deletes directories it created itself (they carry a .kotachi-install marker).
 set -eu
 
-repo_url=${KOTACHI_RELEASES_URL:-https://github.com/OneMoreLint/kotachi/releases}
+repo_url=${KOTACHI_RELEASES_URL:-https://github.com/PfauLabs/kotachi/releases}
 install_dir=${KOTACHI_INSTALL_DIR:-${HOME:?HOME is not set}/.local/share/kotachi}
 bin_dir=${KOTACHI_BIN_DIR:-$HOME/.local/bin}
 marker=.kotachi-install

@@ -36,7 +36,7 @@ data class RuleMeta(
     val suppression: String get() = "// kotachi-ignore[$name]: <reason>"
 }
 
-const val DOCS_BASE = "https://github.com/OneMoreLint/kotachi/blob/main"
+const val DOCS_BASE = "https://github.com/PfauLabs/kotachi/blob/main"
 
 data class Finding(
     val rule: RuleMeta,
