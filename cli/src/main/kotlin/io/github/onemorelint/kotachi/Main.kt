@@ -148,11 +148,7 @@ fun check(options: Options, out: PrintStream, err: PrintStream = System.err): In
 
 sealed interface Analysis {
     /** [warnings] are the compiler's [NULL_WARNINGS], for `kotachi fix` to tell its own from those already there. */
-    data class Done(
-        val program: Program,
-        val triaged: Triaged,
-        val warnings: List<NullWarning>,
-    ) : Analysis
+    data class Done(val program: Program, val triaged: Triaged, val warnings: List<NullWarning>) : Analysis
 
     /** The project does not analyze cleanly; [report] is what goes to stderr. */
     data class Failed(val report: String) : Analysis
