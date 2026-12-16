@@ -17,11 +17,13 @@ import org.jetbrains.kotlin.analysis.api.symbols.KaValueParameterSymbol
 import org.jetbrains.kotlin.kdoc.psi.api.KDoc
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.name.ClassId
+import org.jetbrains.kotlin.psi.KtAnnotated
 import org.jetbrains.kotlin.psi.KtAnnotationEntry
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtCallableDeclaration
 import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtClassBody
+import org.jetbrains.kotlin.psi.KtClassInitializer
 import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtDeclaration
 import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
@@ -29,12 +31,16 @@ import org.jetbrains.kotlin.psi.KtEnumEntry
 import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtFileAnnotationList
+import org.jetbrains.kotlin.psi.KtImportList
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtObjectDeclaration
+import org.jetbrains.kotlin.psi.KtPackageDirective
 import org.jetbrains.kotlin.psi.KtParameter
 import org.jetbrains.kotlin.psi.KtParameterList
 import org.jetbrains.kotlin.psi.KtPrimaryConstructor
 import org.jetbrains.kotlin.psi.KtProperty
+import org.jetbrains.kotlin.psi.KtSecondaryConstructor
+import org.jetbrains.kotlin.psi.KtSuperTypeList
 import org.jetbrains.kotlin.psi.KtTypeAlias
 import org.jetbrains.kotlin.psi.psiUtil.getStrictParentOfType
 import org.jetbrains.kotlin.psi.psiUtil.isExpectDeclaration
@@ -49,10 +55,6 @@ private fun KaSession.isUseMarker(annotation: ClassId): Boolean {
     return marks.any { it.classId?.asFqNameString() in USE_MARKERS }
 }
 
-/** No initializer, or one with no effects: deleting the property deletes nothing else. */
-private fun hasPureInitializer(property: KtProperty): Boolean =
-    !property.hasDelegate() && (!property.hasInitializer() || isPure(property.initializer))
-
 /** First pass over every Kotlin file: records file facts, suppressions, directives and declarations. */
 internal class DeclarationPass(private val walker: FileWalker, private val directives: DirectiveReader) {
     fun KaSession.declarations(file: KtFile) {
@@ -63,34 +65,54 @@ internal class DeclarationPass(private val walker: FileWalker, private val direc
             with(directives) { suppression(entry, "file") }
         }
 
+        val fileDecls = ArrayList<Pair<KtDeclaration, String>>()
         file.accept(
             object : PsiRecursiveElementWalkingVisitor() {
                 override fun visitElement(element: PsiElement) {
-                    if (element is KDoc) {
+                    if (element is KDoc || element is KtPackageDirective || element is KtImportList) {
                         return
                     }
 
                     if (element is KtAnnotationEntry && element.parent !is KtFileAnnotationList) {
                         with(directives) { suppression(element, "declaration") }
+                        return
                     }
 
                     if (element is KtDeclaration && isNonLocal(element)) {
-                        declaration(element, unitId)
+                        declaration(element, unitId, fileDecls)
+                    }
+
+                    if (isBodyLeaf(element)) {
+                        if (element is KtAnnotated) {
+                            for (entry in element.annotationEntries) {
+                                with(directives) { suppression(entry, "declaration") }
+                            }
+                        }
+
+                        return
                     }
 
                     super.visitElement(element)
                 }
             },
         )
+        if (fileDecls.isNotEmpty()) {
+            walker.declsByFile[file] = fileDecls
+        }
     }
 
-    private fun KaSession.declaration(element: KtDeclaration, unitId: String) {
+    private fun KaSession.declaration(
+        element: KtDeclaration,
+        unitId: String,
+        fileDecls: MutableList<Pair<KtDeclaration, String>>,
+    ) {
         val (kind, symbol) = resolveDeclaration(element) ?: return
         val key = declarationKey(element, kind, symbol, unitId)
         // An `expect` declaration shares its key with the `actual` the compilation pairs it with: that one is the
         // declaration, and uses of the `expect` count for it.
         if (element.isExpectDeclaration()) {
             walker.keyByPsi[element] = key
+            fileDecls += element to key
             return
         }
 
@@ -99,6 +121,7 @@ internal class DeclarationPass(private val walker: FileWalker, private val direc
             throw IllegalStateException("declaration key collision: $key for ${walker.pos(element)} and ${other.pos}")
         }
         walker.keyByPsi[element] = key
+        fileDecls += element to key
         val parentDecl = parentDeclaration(element)
         val name = element.name ?: "<anonymous>"
         walker.decls[key] = Decl(
@@ -122,6 +145,16 @@ internal class DeclarationPass(private val walker: FileWalker, private val direc
         if (element is KtNamedFunction) {
             walker.stubReader.read(this, element, key)?.let { walker.stubs[key] = it }
         }
+    }
+
+    /** Computes the declaration key for a declaration in a clean (cached) unit on demand. */
+    internal fun KaSession.keyOfCleanDeclaration(element: KtDeclaration, unitId: String): String? {
+        if (!isNonLocal(element)) {
+            return null
+        }
+
+        val (kind, symbol) = resolveDeclaration(element) ?: return null
+        return declarationKey(element, kind, symbol, unitId)
     }
 
     private fun KaSession.resolveDeclaration(element: KtDeclaration): Pair<DeclKind, KaDeclarationSymbol>? =
@@ -213,7 +246,7 @@ internal class DeclarationPass(private val walker: FileWalker, private val direc
         }
         val signature = signatureOf(symbol)
         if (id == null) {
-            val parent = parentDeclaration(element)?.let { walker.keyByPsi[it] }
+            val parent = parentDeclaration(element)?.let { walker.keyOfPsi(this, it) }
                 ?: "$unitId|${walker.relPath(element.containingKtFile)}"
             return "$parent/$tag|${element.name ?: "<anonymous>"}$signature"
         }
@@ -285,16 +318,6 @@ internal class DeclarationPass(private val walker: FileWalker, private val direc
         return flags.toList()
     }
 
-    private fun KaSession.propertyFlags(property: KtProperty): List<String> = listOfNotNull(
-        "initializer".takeIf { property.hasDelegate() || property.hasInitializer() },
-        "var".takeIf { property.isVar },
-        "delegated".takeIf { property.hasDelegate() },
-        "custom-getter".takeIf { property.getter?.hasBody() == true },
-        "custom-setter".takeIf { property.setter?.hasBody() == true },
-        "registers-itself".takeIf { registersItself(property) },
-        "pure-initializer".takeIf { hasPureInitializer(property) },
-    )
-
     private fun KaSession.isMain(function: KtNamedFunction, symbol: KaDeclarationSymbol): Boolean {
         if (function.name != "main" || function.receiverTypeReference != null) {
             return false
@@ -317,6 +340,19 @@ internal class DeclarationPass(private val walker: FileWalker, private val direc
 /** The primary constructor of a class that has no secondary one: every construction calls it. */
 private fun KaSession.soleConstructor(element: KtDeclaration): KaDeclarationSymbol? =
     (element as? KtClass)?.takeIf { it.secondaryConstructors.isEmpty() }?.primaryConstructor?.symbol
+
+private fun KaSession.propertyFlags(property: KtProperty): List<String> = listOfNotNull(
+    "initializer".takeIf { property.hasDelegate() || property.hasInitializer() },
+    "var".takeIf { property.isVar },
+    "delegated".takeIf { property.hasDelegate() },
+    "custom-getter".takeIf { property.getter?.hasBody() == true },
+    "custom-setter".takeIf { property.setter?.hasBody() == true },
+    "registers-itself".takeIf { registersItself(property) },
+    // No initializer, or one with no effects: deleting the property deletes nothing else.
+    "pure-initializer".takeIf {
+        !property.hasDelegate() && (!property.hasInitializer() || isPure(property.initializer))
+    },
+)
 
 private fun KaSession.classKind(element: KtClassOrObject): DeclKind =
     when ((element.symbol as KaClassSymbol).classKind) {
@@ -379,6 +415,20 @@ private fun parentDeclaration(element: KtDeclaration): KtDeclaration? {
     }
 
     return null
+}
+
+/** Elements whose subtree cannot contain a non-local declaration (expression-level `@Suppress` runs in pass 2). */
+private fun isBodyLeaf(element: PsiElement): Boolean = when (element) {
+    is KtNamedFunction,
+    is KtProperty,
+    is KtSecondaryConstructor,
+    is KtClassInitializer,
+    is KtSuperTypeList,
+    is KtTypeAlias,
+    is KtParameter,
+    -> true
+
+    else -> false
 }
 
 private fun isConstructorProperty(parameter: KtParameter): Boolean =

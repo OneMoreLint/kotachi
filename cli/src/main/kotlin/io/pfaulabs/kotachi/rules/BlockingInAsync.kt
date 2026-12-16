@@ -170,6 +170,10 @@ object BlockingInAsync : Rule {
             val byCoroutine = TreeMap<Pos, MutableList<Ref>>()
             val frameByPos = TreeMap<Pos, Frame>()
             for (ref in program.outgoing[decl.key].orEmpty()) {
+                if (ref.kind != RefKind.CALL) {
+                    continue
+                }
+
                 val context = graph.context(ref) as? Context.Coroutine ?: continue
                 val at = context.frame.pos ?: ref.pos
                 byCoroutine.getOrPut(at) { ArrayList() }.add(ref)

@@ -6,6 +6,25 @@ All notable changes to `kotachi` are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Substantially sped up analysis, model loading, and `kotachi fix` without changing diagnostics or determinism:
+  - Partitioned classpath JARs into exact `(jvmTarget, usingUnits)` equivalence classes so shared dependencies
+    are indexed once per session instead of once per source set.
+  - Added a content-addressed per-unit incremental facts cache under `~/.cache/kotachi/units` (outside the
+    analyzed project; override with `KOTACHI_CACHE_DIR` or disable with `KOTACHI_NO_CACHE=1`) that skips
+    re-analyzing unchanged source sets and bypasses the K2 session on full cache hits.
+  - Scoped `kotachi fix` verification to edited source sets and their transitive dependents.
+  - Kept the CLI's Gradle init script and model output under `~/.cache/kotachi` so builds with Gradle's
+    configuration cache and isolated projects reuse cached configuration; removed `:kotachiCleanModel`
+    serialization, emitted compact model JSON, skipped unused variant artifact resolution when no modules are
+    excluded, and read JDK versions from `release` in the CLI launcher.
+  - Reduced redundant semantic pass work: skipped `KtCallExpression` invoke-reference resolution on direct
+    function/constructor calls, gated `CallArguments` on targets with nullable parameters or receivers, filtered
+    reference resolution to referenceable PSI types, eliminated redundant file walks, consumer-gated `Ref`
+    metadata (`FACTS_FORMAT_VERSION` bumped to 14), and switched Java identifier scanning to a single-pass
+    character scanner.
+
 ## [0.7.1] - 2026-12-16
 
 ### Changed

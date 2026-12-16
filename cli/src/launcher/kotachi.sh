@@ -27,9 +27,25 @@ if [ -z "$java_cmd" ] || [ ! -x "$java_cmd" ]; then
     exit 2
 fi
 
-spec=$("$java_cmd" -XshowSettings:properties -version 2>&1 | sed -n 's/^ *java\.specification\.version = //p' | head -n 1)
+real_java=$java_cmd
+while [ -h "$real_java" ]; do
+    link=$(readlink "$real_java")
+    case $link in
+        /*) real_java=$link ;;
+        *) real_java=$(dirname "$real_java")/$link ;;
+    esac
+done
+java_home=$(cd "$(dirname "$real_java")/.." && pwd -P)
+spec=
+if [ -r "$java_home/release" ]; then
+    spec=$(sed -n 's/^JAVA_VERSION="\([^"]*\)".*/\1/p' "$java_home/release" | head -n 1)
+fi
+if [ -z "$spec" ]; then
+    spec=$("$java_cmd" -XshowSettings:properties -version 2>&1 | sed -n 's/^ *java\.specification\.version = //p' | head -n 1)
+fi
 major=${spec#1.}
 major=${major%%.*}
+major=${major%%-*}
 case $major in
     '' | *[!0-9]*)
         echo "kotachi: cannot tell the version of $java_cmd; kotachi needs JDK 17 or newer" >&2

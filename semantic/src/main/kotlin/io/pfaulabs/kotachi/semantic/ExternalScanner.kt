@@ -2,7 +2,6 @@ package io.pfaulabs.kotachi.semantic
 
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.TreeSet
 import kotlin.io.path.extension
 import kotlin.io.path.isDirectory
 import kotlin.io.path.isRegularFile
@@ -21,10 +20,19 @@ private val KOTLIN_DECLARED_NAME = Regex(
         """(?:<[^>{}()]*>\s*)?(?:[\w.]+(?:<[^>{}()]*>)?\??\.)?(\w+)""",
 )
 
-private val IDENTIFIER = Regex("""[A-Za-z_$][A-Za-z0-9_$]*""")
-
 /** Generator banners sit in a file's first lines. */
 private const val STUB_MARKER_WINDOW = 2_000
+
+private const val ASCII_LIMIT = 128
+
+private val IDENTIFIER_START = BooleanArray(ASCII_LIMIT) {
+    val ch = it.toChar()
+    ch in 'a'..'z' || ch in 'A'..'Z' || ch == '_' || ch == '$'
+}
+
+private val IDENTIFIER_PART = BooleanArray(ASCII_LIMIT) {
+    IDENTIFIER_START[it] || it.toChar() in '0'..'9'
+}
 
 /** Resources are scanned for class names; anything larger is data, not configuration. */
 private const val MAX_SCANNED_RESOURCE_BYTES = 1_000_000L
@@ -64,31 +72,101 @@ private val STUB_MARKER = Regex(
  * Identifiers in the code (not the comments) of Java sources, and of other build variants' sources:
  * code kotachi does not resolve, whose names keep Kotlin declarations alive.
  */
-internal fun scanJavaIdentifiers(root: Path, units: List<UnitModel>): List<String> {
-    val names = TreeSet<String>()
-    for (unit in units) {
-        for (javaRoot in (unit.kotlinRoots + unit.javaRoots + unit.generatedRoots).toSortedSet()) {
-            walkSorted(root.resolve(javaRoot)).filter { it.extension == "java" }
-                .map { it.readText() }
-                .filter { !STUB_MARKER.containsMatchIn(it.take(STUB_MARKER_WINDOW)) }
-                .forEach { text -> IDENTIFIER.findAll(withoutComments(text)).forEach { names += it.value } }
-        }
-
-        for (inactiveRoot in unit.inactiveRoots) {
-            walkSorted(root.resolve(inactiveRoot))
-                .filter { it.extension == "java" || it.extension == "kt" }
-                .forEach { file ->
-                    var code = withoutComments(file.readText())
-                    if (file.extension == "kt") {
-                        // A declaration is no use: an `actual fun` for another target declares the name it shares.
-                        code = KOTLIN_DECLARED_NAME.replace(code) { it.value.removeSuffix(it.groupValues[1]) }
-                    }
-                    IDENTIFIER.findAll(code).forEach { match -> names += match.value }
+internal fun scanUnitJavaIdentifiers(root: Path, unit: UnitModel): List<String> {
+    val names = HashSet<String>() // determinism: lookup only
+    for (javaRoot in (unit.kotlinRoots + unit.javaRoots + unit.generatedRoots).toSortedSet()) {
+        walkSorted(root.resolve(javaRoot))
+            .filter { it.extension == "java" }
+            .forEach { file ->
+                val text = file.readText()
+                if (!STUB_MARKER.containsMatchIn(text.take(STUB_MARKER_WINDOW))) {
+                    scanJavaFileIdentifiers(text, names)
                 }
-        }
+            }
     }
 
-    return names.toList()
+    for (inactiveRoot in unit.inactiveRoots) {
+        walkSorted(root.resolve(inactiveRoot))
+            .filter { it.extension == "java" || it.extension == "kt" }
+            .forEach { file ->
+                val text = file.readText()
+                if (file.extension == "kt") {
+                    // A declaration is no use: an `actual fun` for another target declares the name it shares.
+                    val code = KOTLIN_DECLARED_NAME.replace(withoutComments(text)) {
+                        it.value.removeSuffix(it.groupValues[1])
+                    }
+                    scanPlainIdentifiers(code, names)
+                } else {
+                    scanJavaFileIdentifiers(text, names)
+                }
+            }
+    }
+
+    return names.sorted()
+}
+
+/** Single-pass scan of Java-like [text] adding `[A-Za-z_$][A-Za-z0-9_$]*` identifiers outside comments into [out]. */
+internal fun scanJavaFileIdentifiers(text: String, out: MutableSet<String>) {
+    val length = text.length
+    var i = 0
+    while (i < length) {
+        val c = text[i]
+        when {
+            c.code < ASCII_LIMIT && IDENTIFIER_START[c.code] -> {
+                val start = i
+                i++
+                while (i < length && text[i].code < ASCII_LIMIT && IDENTIFIER_PART[text[i].code]) {
+                    i++
+                }
+                out += text.substring(start, i)
+            }
+
+            c == '/' -> {
+                val end = commentEnd(text, i)
+                i = if (end >= 0) end else i + 1
+            }
+
+            c == '"' || c == '\'' -> {
+                val end = literalEnd(text, i)
+                scanPlainIdentifiers(text, out, i + 1, end)
+                i = end
+            }
+
+            else -> i++
+        }
+    }
+}
+
+/** Scans `[A-Za-z_$][A-Za-z0-9_$]*` identifiers in `[start, end)` of [text] into [out]. */
+private fun scanPlainIdentifiers(text: String, out: MutableSet<String>, start: Int = 0, end: Int = text.length) {
+    var i = start
+    while (i < end) {
+        val c = text[i]
+        if (c.code < ASCII_LIMIT && IDENTIFIER_START[c.code]) {
+            val tokenStart = i
+            i++
+            while (i < end && text[i].code < ASCII_LIMIT && IDENTIFIER_PART[text[i].code]) {
+                i++
+            }
+            out += text.substring(tokenStart, i)
+        } else {
+            i++
+        }
+    }
+}
+
+/** End offset of the `//` or `/* */` comment at [slashIndex], or `-1` if `/` does not start one. */
+private fun commentEnd(text: String, slashIndex: Int): Int {
+    val nextIndex = slashIndex + 1
+    if (nextIndex >= text.length) {
+        return -1
+    }
+
+    return when (text[nextIndex]) {
+        '/' -> text.indexOf('\n', slashIndex + 2).let { if (it < 0) text.length else it + 1 }
+        '*' -> text.indexOf("*/", slashIndex + 2).let { if (it < 0) text.length else it + 2 }
+        else -> -1
+    }
 }
 
 /** [text] with `//` and `/* */` comments blanked out; string and character literals are kept. */
@@ -130,21 +208,22 @@ private fun literalEnd(text: String, start: Int): Int {
     return minOf(i + 1, text.length)
 }
 
-internal fun scanResourceNames(root: Path, units: List<UnitModel>, stringNames: Set<String>): List<String> {
-    val names = TreeSet<String>(stringNames)
-    for (unit in units) {
-        names += unit.referencedNames
-        for (resourceRoot in unit.resourceRoots) {
-            walkSorted(root.resolve(resourceRoot))
-                .filter { Files.size(it) < MAX_SCANNED_RESOURCE_BYTES && it.extension !in BINARY_EXTENSIONS }
-                .forEach { file ->
-                    val text = runCatching { file.readText() }.getOrNull() ?: return@forEach
-                    DOTTED_NAME.findAll(text).forEach { names += it.value.replace('$', '.') }
-                }
-        }
+internal fun isScannedResource(path: Path): Boolean =
+    Files.size(path) < MAX_SCANNED_RESOURCE_BYTES && path.extension !in BINARY_EXTENSIONS
+
+internal fun scanUnitResourceNames(root: Path, unit: UnitModel): List<String> {
+    val names = HashSet<String>() // determinism: lookup only
+    names += unit.referencedNames
+    for (resourceRoot in unit.resourceRoots) {
+        walkSorted(root.resolve(resourceRoot))
+            .filter { isScannedResource(it) }
+            .forEach { file ->
+                val text = runCatching { file.readText() }.getOrNull() ?: return@forEach
+                DOTTED_NAME.findAll(text).forEach { names += it.value.replace('$', '.') }
+            }
     }
 
-    return names.toList()
+    return names.sorted()
 }
 
 /** The files under [dir], sorted; none when it is not a directory. */

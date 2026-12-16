@@ -6,7 +6,7 @@ import kotlinx.serialization.Serializable
  * Bumped on every change to the shape or meaning of [ProgramFacts]. Facts with another
  * version are never read: they come from another kotachi and are treated as absent.
  */
-const val FACTS_FORMAT_VERSION = 13
+const val FACTS_FORMAT_VERSION = 14
 
 /**
  * Everything the rules know about a program, extracted in one run from one build model.
@@ -25,6 +25,7 @@ data class ProgramFacts(
     val units: List<UnitFacts>,
     val files: List<FileFacts>,
     val decls: List<Decl>,
+    /** References to project declarations, plus [RefKind.CALL] references to external (`ext|...`) targets. */
     val refs: List<Ref>,
     val suppressions: List<Suppression>,
     /** Identifiers in sources kotachi does not analyze (Java, other Android variants): callers it cannot see. */
@@ -169,19 +170,22 @@ data class Ref(
      * `value-used`: a `++`/`--` whose result is used, as in `"thread${count++}"`; it reads as well as writes.
      */
     val flags: List<String> = emptyList(),
-    /** For calls to project functions: the arguments that were passed (absent ones used defaults). */
+    /**
+     * For calls to project functions or constructors that have at least one nullable parameter or extension
+     * receiver: the arguments that were passed (absent ones used defaults). Empty otherwise.
+     */
     val args: List<Arg> = emptyList(),
-    /** Lambdas, local functions and object literals between the reference and [from], innermost first. */
+    /** For [RefKind.CALL] references: lambdas, local functions and object literals up to [from], innermost first. */
     val frames: List<Frame> = emptyList(),
     /**
-     * The function whose argument contains the reference (the value flows into that call), or whose type
-     * argument it is (`mockk<Service>()`).
+     * For project-target references and external test calls: the function whose argument contains the reference
+     * (the value flows into that call), or whose type argument it is (`mockk<Service>()`).
      */
     val argOf: String? = null,
     /**
-     * For calls: every call the result flows into within its statement, innermost first, through arguments,
-     * operators, nested calls and receivers, and the calls a fluent chain is built from: `[plus, isAfter,
-     * assertThat]` for `Instant.now` in `assertThat(x).isAfter(Instant.now().plus(ttl))`.
+     * For external calls in test units: every call the result flows into within its statement, innermost first,
+     * through arguments, operators, nested calls and receivers, and the calls a fluent chain is built from:
+     * `[plus, isAfter, assertThat]` for `Instant.now` in `assertThat(x).isAfter(Instant.now().plus(ttl))`.
      */
     val flowsInto: List<String> = emptyList(),
     /**

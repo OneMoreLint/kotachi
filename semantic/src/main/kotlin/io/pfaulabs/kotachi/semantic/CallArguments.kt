@@ -36,6 +36,11 @@ internal class CallArguments(private val walker: FileWalker) {
             return emptyList()
         }
 
+        val decl = walker.decls[target] ?: return emptyList()
+        if (decl.receiver?.nullable != true && decl.params.none { it.nullable }) {
+            return emptyList()
+        }
+
         val call = element.parent as? KtCallElement ?: return emptyList()
         val function = (symbol as? KaFunctionSymbol) ?: return emptyList()
         val resolved = call.resolveToCall()?.successfulFunctionCallOrNull() ?: return emptyList()

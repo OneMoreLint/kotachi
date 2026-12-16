@@ -5,6 +5,7 @@ import com.intellij.openapi.util.Disposer
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiNameIdentifierOwner
+import kotlinx.serialization.Serializable
 import org.jetbrains.kotlin.analysis.api.KaSession
 import org.jetbrains.kotlin.analysis.api.components.KaDiagnosticCheckerFilter
 import org.jetbrains.kotlin.analysis.api.diagnostics.KaSeverity
@@ -43,7 +44,6 @@ import org.jetbrains.kotlin.psi.KtDeclaration
 import org.jetbrains.kotlin.psi.KtElement
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.types.Variance
-import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.IdentityHashMap
@@ -65,6 +65,7 @@ data class CompilerError(val pos: Pos, val message: String)
  * [guard] is set for `x == null` as the whole condition of an `if` without `else` that is a statement of its
  * own: the `if` that can never run its branch.
  */
+@Serializable
 data class NullWarning(val pos: Pos, val factory: String, val guard: Pos? = null)
 
 /** What the compiler says about the program, without its facts. */
@@ -149,107 +150,141 @@ private val RESOLUTION_NEUTRAL_PLUGINS = setOf(
  *
  * The only place in kotachi that talks to the Kotlin compiler.
  */
-class Extractor(private val model: ProjectModel, private val jdkHome: Path) {
+class Extractor(
+    private val model: ProjectModel,
+    private val jdkHome: Path,
+    private val cacheDir: Path? = defaultCacheDir(),
+) {
     private val root: Path = Path.of(model.root)
     private val unitById = model.units.associateBy { it.id }
 
     fun extract(): ExtractionResult {
-        val notes = ArrayList<String>()
-        val unsupported = model.units
-            .flatMap { it.compilerPlugins }
-            .filter { it !in COMPILER_PLUGINS && it !in RESOLUTION_NEUTRAL_PLUGINS }
-            .toSortedSet()
-        if (unsupported.isNotEmpty()) {
-            notes += "the build applies compiler plugins kotachi cannot load: ${unsupported.joinToString(", ")}; " +
-                "code that depends on them may not resolve"
+        val unsupportedNotes = unsupportedPluginNotes(model)
+        val orderedUnits = dependencyOrder()
+        val cache = cacheDir?.let { UnitCache(it, root) }
+        val fingerprints = if (cache != null) {
+            UnitFingerprinter(root, model, jdkHome).compute(orderedUnits)
+        } else {
+            emptyMap()
+        }
+        val cleanUnits = TreeMap<String, CachedUnit>()
+        val dirtyUnits = TreeSet<String>()
+        for (unit in orderedUnits) {
+            val cached = cache?.read(unit.id, fingerprints.getValue(unit.id))
+            if (cached != null) {
+                cleanUnits[unit.id] = cached
+            } else {
+                dirtyUnits += unit.id
+            }
         }
 
-        return withWalker(notes) { it.run() }
+        if (dirtyUnits.isEmpty()) {
+            return mergeCachedUnits(model, orderedUnits, cleanUnits, unsupportedNotes)
+        }
+
+        val plan = CachePlan(cleanUnits, dirtyUnits, fingerprints, cache)
+        return withWalker(orderedUnits, unsupportedNotes) { walker, sessionNotes ->
+            walker.run(orderedUnits, plan, sessionNotes)
+        }
     }
 
-    /** Compiles the program and reports its errors and [NULL_WARNINGS], extracting no facts. */
-    fun diagnose(): Diagnosis = withWalker(ArrayList()) { it.diagnose() }
+    /** Compiles the program (or only [onlyUnits] when given) and reports its errors and [NULL_WARNINGS]. */
+    fun diagnose(onlyUnits: Set<String>? = null): Diagnosis {
+        if (onlyUnits != null && onlyUnits.isEmpty()) {
+            return Diagnosis(emptyList(), emptyList())
+        }
 
-    private fun <R> withWalker(notes: MutableList<String>, action: (FileWalker) -> R): R {
+        return withWalker(dependencyOrder(), emptyList()) { walker, _ -> walker.diagnose(onlyUnits) }
+    }
+
+    private fun <R> withWalker(
+        orderedUnits: List<UnitModel>,
+        unsupportedNotes: List<String>,
+        action: (FileWalker, SessionNotes) -> R,
+    ): R {
         val disposable = Disposer.newDisposable("kotachi")
         try {
-            val session = buildSession(disposable, notes)
+            val pluginNotes = ArrayList<String>()
+            val unitNotesByUnit = TreeMap<String, List<String>>()
+            val session = buildSession(disposable, orderedUnits, pluginNotes, unitNotesByUnit)
             val filesByUnit = collectFilesByUnit(session.modulesWithFiles)
-            return action(FileWalker(root, model, unitById, filesByUnit, notes))
+            val notes = SessionNotes(unsupportedNotes, pluginNotes.distinct(), unitNotesByUnit)
+            return action(FileWalker(root, model, unitById, filesByUnit), notes)
         } finally {
             Disposer.dispose(disposable)
         }
     }
 
-    private fun buildSession(disposable: Disposable, notes: MutableList<String>) =
-        buildStandaloneAnalysisAPISession(disposable) {
-            registerProjectService(
-                KotlinCompilerPluginsProvider::class.java,
-                KotlinStandaloneFirCompilerPluginsProvider(pluginConfiguration(notes)),
-            )
-            buildKtModuleProvider {
-                val defaultPlatform = JvmPlatforms.defaultJvmPlatform
+    private fun buildSession(
+        disposable: Disposable,
+        orderedUnits: List<UnitModel>,
+        pluginNotes: MutableList<String>,
+        unitNotesByUnit: MutableMap<String, List<String>>,
+    ) = buildStandaloneAnalysisAPISession(disposable) {
+        registerProjectService(
+            KotlinCompilerPluginsProvider::class.java,
+            KotlinStandaloneFirCompilerPluginsProvider(pluginConfiguration(pluginNotes)),
+        )
+        buildKtModuleProvider {
+            val defaultPlatform = JvmPlatforms.defaultJvmPlatform
+            platform = defaultPlatform
+            val jdk = buildKtSdkModule {
+                addBinaryRootsFromJdkHome(jdkHome, isJre = false)
                 platform = defaultPlatform
-                val jdk = buildKtSdkModule {
-                    addBinaryRootsFromJdkHome(jdkHome, isJre = false)
-                    platform = defaultPlatform
-                    libraryName = "jdk"
-                }
-                // Each unit's modules: its own, and for a multiplatform compilation the common one it refines.
-                val modules = TreeMap<String, List<KaSourceModule>>()
-                val libraries = TreeMap<String, KaLibraryModule>()
-                for (unit in dependencyOrder()) {
-                    val target = jvmTarget(unit)
-                    val unitPlatform = JvmPlatforms.jvmPlatformByTargetVersion(target)
-                    val classpath = unit.classpath.filter { Files.exists(Path.of(it)) }.sorted()
-                    val cacheKey = "${target.description}|${classpath.joinToString(File.pathSeparator)}"
-                    val library = libraries.getOrPut(cacheKey) {
-                        buildKtLibraryModule {
-                            classpath.forEach { addBinaryRoot(Path.of(it)) }
-                            platform = unitPlatform
-                            libraryName = "classpath of ${unit.id}"
-                        }
-                    }
-
-                    fun KtSourceModuleBuilder.configure(name: String) {
-                        platform = unitPlatform
-                        moduleName = name
-                        languageVersionSettings = languageSettings(unit, notes)
-                        addRegularDependency(jdk)
-                        addRegularDependency(library)
-                        for (dep in (unit.dependencies + unit.friends).toSortedSet()) {
-                            modules[dep].orEmpty().forEach { addRegularDependency(it) }
-                        }
-
-                        for (friend in unit.friends.sorted()) {
-                            modules[friend].orEmpty().forEach { addFriendDependency(it) }
-                        }
-                    }
-
-                    // Multiplatform: the common source sets the compilation refines, level by level, with their
-                    // `expect`s; each level refines the ones before it.
-                    val levels = unit.commonRoots.map { level ->
-                        level.map { root.resolve(it).normalize() }.filter { it.isDirectory() }
-                    }.filter { it.isNotEmpty() }
-                    val common = ArrayList<KaSourceModule>()
-                    for ((index, level) in levels.withIndex()) {
-                        common += buildKtSourceModule {
-                            level.forEach { addSourceRoot(it) }
-                            configure("${unit.id}$COMMON_SEPARATOR$index")
-                            common.forEach { addDependsOnDependency(it) }
-                        }
-                    }
-                    val commonRoots = levels.flatten().toSet()
-                    val module = buildKtSourceModule {
-                        sourceRoots(unit).filter { it !in commonRoots }.forEach { addSourceRoot(it) }
-                        configure(unit.id)
-                        common.forEach { addDependsOnDependency(it) }
-                    }
-                    modules[unit.id] = listOf(module) + common
-                    modules.getValue(unit.id).forEach { addModule(it) }
+                libraryName = "jdk"
+            }
+            // Each unit's modules: its own, and for a multiplatform compilation the common one it refines.
+            val modules = TreeMap<String, List<KaSourceModule>>()
+            val libraryModulesByUnit = mapLibraryModules(orderedUnits) { group ->
+                buildKtLibraryModule {
+                    group.jars.forEach { addBinaryRoot(Path.of(it)) }
+                    platform = JvmPlatforms.jvmPlatformByTargetVersion(group.target)
+                    libraryName = "classpath-${group.target.description}-${group.index}"
                 }
             }
+
+            for (unit in orderedUnits) {
+                val unitPlatform = JvmPlatforms.jvmPlatformByTargetVersion(jvmTarget(unit))
+                val unitNotes = ArrayList<String>()
+                val settings = languageSettings(unit, unitNotes)
+                unitNotesByUnit[unit.id] = unitNotes.distinct()
+                val unitLibraries = libraryModulesByUnit[unit.id].orEmpty()
+                val regularDeps = (unit.dependencies + unit.friends).toSortedSet()
+                val friendDeps = unit.friends.sorted()
+
+                fun KtSourceModuleBuilder.configure(name: String) {
+                    platform = unitPlatform
+                    moduleName = name
+                    languageVersionSettings = settings
+                    addRegularDependency(jdk)
+                    unitLibraries.forEach(::addRegularDependency)
+                    regularDeps.flatMap { modules[it].orEmpty() }.forEach(::addRegularDependency)
+                    friendDeps.flatMap { modules[it].orEmpty() }.forEach(::addFriendDependency)
+                }
+
+                // Multiplatform: the common source sets the compilation refines, level by level, with their
+                // `expect`s; each level refines the ones before it.
+                val levels = commonLevels(unit)
+                val common = ArrayList<KaSourceModule>()
+                for ((index, level) in levels.withIndex()) {
+                    common += buildKtSourceModule {
+                        level.forEach(::addSourceRoot)
+                        configure("${unit.id}$COMMON_SEPARATOR$index")
+                        common.forEach(::addDependsOnDependency)
+                    }
+                }
+
+                val commonRoots = levels.flatten().toSet()
+                val module = buildKtSourceModule {
+                    sourceRoots(unit).filterNot { it in commonRoots }.forEach(::addSourceRoot)
+                    configure(unit.id)
+                    common.forEach(::addDependsOnDependency)
+                }
+                modules[unit.id] = listOf(module) + common
+                modules.getValue(unit.id).forEach(::addModule)
+            }
         }
+    }
 
     private fun collectFilesByUnit(modulesWithFiles: Map<KaSourceModule, List<PsiFile>>): Map<String, List<KtFile>> {
         val filesByUnit = TreeMap<String, List<KtFile>>()
@@ -329,6 +364,10 @@ class Extractor(private val model: ProjectModel, private val jdkHome: Path) {
         return done.values.toList()
     }
 
+    private fun commonLevels(unit: UnitModel): List<List<Path>> = unit.commonRoots.map { level ->
+        level.map { root.resolve(it).normalize() }.filter { it.isDirectory() }
+    }.filter { it.isNotEmpty() }
+
     /**
      * The unit's source directories. A directory holding Java stand-ins for platform classes
      * (`src/test/java/android/util/Log.java`, for JVM unit tests of Android code) is given file by
@@ -350,9 +389,6 @@ class Extractor(private val model: ProjectModel, private val jdkHome: Path) {
                 }
             }
         }
-
-    private fun jvmTarget(unit: UnitModel): JvmTarget =
-        unit.jvmTarget?.let { JvmTarget.fromString(it) } ?: JvmTarget.DEFAULT
 
     /**
      * The unit's language settings, read the way the compiler reads them: kotachi feeds the
@@ -455,15 +491,113 @@ private fun relPath(root: Path, file: KtFile): String {
     return shown.invariantSeparatorsPathString
 }
 
+private fun jvmTarget(unit: UnitModel): JvmTarget =
+    unit.jvmTarget?.let { JvmTarget.fromString(it) } ?: JvmTarget.DEFAULT
+
+private fun unsupportedPluginNotes(model: ProjectModel): List<String> {
+    val unsupported = model.units
+        .flatMap { it.compilerPlugins }
+        .filter { it !in COMPILER_PLUGINS && it !in RESOLUTION_NEUTRAL_PLUGINS }
+        .toSortedSet()
+    if (unsupported.isEmpty()) {
+        return emptyList()
+    }
+
+    return listOf(
+        "the build applies compiler plugins kotachi cannot load: ${unsupported.joinToString(", ")}; " +
+            "code that depends on them may not resolve",
+    )
+}
+
+private class LibraryGroup(val target: JvmTarget, val index: Int, val jars: Set<String>, val unitIds: Set<String>)
+
+/**
+ * Partitions classpath jars into exact `(jvmTarget, usingUnits)` equivalence classes so each
+ * `(jvmTarget, jar)` binary root is indexed once across the session.
+ */
+private fun partitionLibraries(orderedUnits: List<UnitModel>): List<LibraryGroup> {
+    val usersByTargetAndJar = TreeMap<String, TreeMap<String, TreeSet<String>>>()
+    for (unit in orderedUnits) {
+        val targetDesc = jvmTarget(unit).description
+        val jarMap = usersByTargetAndJar.getOrPut(targetDesc) { TreeMap() }
+        for (jar in unit.classpath.filter { Files.exists(Path.of(it)) }.toSortedSet()) {
+            jarMap.getOrPut(jar) { TreeSet() }.add(unit.id)
+        }
+    }
+
+    val result = ArrayList<LibraryGroup>()
+    for ((targetDesc, jarMap) in usersByTargetAndJar) {
+        val target = JvmTarget.fromString(targetDesc) ?: JvmTarget.DEFAULT
+        val groups = TreeMap<String, TreeSet<String>>()
+        val usersByGroup = TreeMap<String, TreeSet<String>>()
+        for ((jar, unitIds) in jarMap) {
+            val groupKey = unitIds.joinToString("\u0000")
+            groups.getOrPut(groupKey) { TreeSet() }.add(jar)
+            usersByGroup.putIfAbsent(groupKey, unitIds)
+        }
+
+        for ((index, entry) in groups.entries.withIndex()) {
+            result += LibraryGroup(target, index, entry.value, usersByGroup.getValue(entry.key))
+        }
+    }
+
+    return result
+}
+
+private fun mapLibraryModules(
+    orderedUnits: List<UnitModel>,
+    build: (LibraryGroup) -> KaLibraryModule,
+): Map<String, List<KaLibraryModule>> {
+    val modulesByUnit = TreeMap<String, MutableList<KaLibraryModule>>()
+    for (group in partitionLibraries(orderedUnits)) {
+        val library = build(group)
+        for (unitId in group.unitIds) {
+            modulesByUnit.getOrPut(unitId) { ArrayList() }.add(library)
+        }
+    }
+
+    return modulesByUnit
+}
+
+internal data class UnitDiagnostics(
+    val errors: List<CompilerError>,
+    val warningsByUnit: Map<String, List<NullWarning>>,
+    val neutralByUnit: Map<String, Int>,
+)
+
+internal class CachePlan(
+    val cleanUnits: Map<String, CachedUnit>,
+    val dirtyUnits: Set<String>,
+    val fingerprints: Map<String, String>,
+    val cache: UnitCache?,
+)
+
+internal class SessionNotes(
+    val unsupported: List<String>,
+    val plugin: List<String>,
+    val byUnit: Map<String, List<String>>,
+) {
+    fun all(orderedUnits: List<UnitModel>): List<String> {
+        val combined = ArrayList<String>()
+        combined += unsupported
+        combined += plugin
+        for (unit in orderedUnits) {
+            combined += byUnit[unit.id].orEmpty()
+        }
+
+        return combined.distinct()
+    }
+}
+
 /** Walks every Kotlin file twice: declarations first (so every key is known), then references. */
 internal class FileWalker(
-    private val root: Path,
+    val root: Path,
     private val model: ProjectModel,
     val unitById: Map<String, UnitModel>,
     private val filesByUnit: Map<String, List<KtFile>>,
-    private val notes: MutableList<String>,
 ) {
     val keyByPsi = IdentityHashMap<PsiElement, String>() // determinism: lookup only, never iterated
+    val declsByFile = IdentityHashMap<KtFile, ArrayList<Pair<KtDeclaration, String>>>() // determinism: lookup only
     val unitOfFile = IdentityHashMap<KtFile, String>() // determinism: lookup only, never iterated
     private val lineStarts = IdentityHashMap<KtFile, IntArray>() // determinism: lookup only, never iterated
     val decls = TreeMap<String, Decl>()
@@ -475,96 +609,114 @@ internal class FileWalker(
     val stringNames = TreeSet<String>()
     val stubs = TreeMap<String, Stub>()
     val stubReader = StubReader { pos(it) }
+    private val directives = DirectiveReader(this)
+    private val declarationPass = DeclarationPass(this, directives)
+    private var dirtyUnits: Set<String> = emptySet()
 
-    fun run(): ExtractionResult {
-        for ((unitId, files) in filesByUnit) {
-            files.forEach { unitOfFile[it] = unitId }
+    fun run(orderedUnits: List<UnitModel>, plan: CachePlan, sessionNotes: SessionNotes): ExtractionResult {
+        filesByUnit.forEach { (unitId, files) -> files.forEach { unitOfFile[it] = unitId } }
+        dirtyUnits = plan.dirtyUnits
+        plan.cleanUnits.values.forEach { cached -> cached.decls.forEach { decls[it.key] = it } }
+
+        val diagnostics = collectDiagnostics(dirtyUnits)
+        if (diagnostics.errors.isNotEmpty()) {
+            return ExtractionResult.Failed(diagnostics.errors.sortedBy { it.pos }, sessionNotes.all(orderedUnits))
         }
 
-        val (errors, warnings, neutralErrors) = collectDiagnostics()
-        if (errors.isNotEmpty()) {
-            return ExtractionResult.Failed(errors.sortedBy { it.pos }, notes.distinct())
-        }
-
-        if (neutralErrors > 0) {
-            notes += "ignored $neutralErrors compiler errors that do not change what code resolves to " +
-                "(opt-in, explicit API, deprecation level ERROR)"
-        }
-
-        val declarationPass = DeclarationPass(this, DirectiveReader(this))
-        for (file in allFiles()) {
+        val dirtyEntries = filesByUnit.filterKeys { it in dirtyUnits }
+        dirtyEntries.values.flatten().forEach { file ->
             inSession(file) { with(declarationPass) { declarations(file) } }
         }
 
-        val referencePass = ReferencePass(this, FrameBuilder(this))
-        for (file in allFiles()) {
-            inSession(file) { with(referencePass) { references(file) } }
+        val referencePass = ReferencePass(this, FrameBuilder(this), directives)
+        val stringNamesByUnit = TreeMap<String, TreeSet<String>>()
+        for ((unitId, files) in dirtyEntries) {
+            stringNames.clear()
+            files.forEach { file -> inSession(file) { with(referencePass) { references(file) } } }
+            stringNamesByUnit[unitId] = TreeSet(stringNames)
         }
 
-        val units = model.units.sortedBy { it.id }.map {
-            val libraries = it.classpath.map { path -> path.substringAfterLast('/').substringAfterLast('\\') }
-            UnitFacts(
-                it.id,
-                it.projectPath,
-                it.sourceSet,
-                it.isTest,
-                it.isLibrary,
-                it.mainClasses.sorted(),
-                libraries.sorted(),
-            )
+        val allUnits = TreeMap(plan.cleanUnits)
+        val built = buildDirtyUnits(this, plan, sessionNotes, stringNamesByUnit, diagnostics)
+        built.forEach { cached ->
+            plan.cache?.write(cached)
+            allUnits[cached.unitId] = cached
         }
-        val facts = ProgramFacts(
-            formatVersion = FACTS_FORMAT_VERSION,
-            units = units,
-            files = fileFacts.values.toList(),
-            decls = decls.values.toList(),
-            refs = refs.toList(),
-            suppressions = suppressions.values.toList(),
-            javaIdentifiers = scanJavaIdentifiers(root, model.units),
-            resourceNames = scanResourceNames(root, model.units, stringNames),
-            stubs = stubs.values.toList(),
-        )
 
-        return ExtractionResult.Ok(facts, notes.distinct(), warnings)
+        return mergeCachedUnits(model, orderedUnits, allUnits, sessionNotes.unsupported)
     }
 
-    fun diagnose(): Diagnosis {
-        val (errors, warnings) = collectDiagnostics()
-        return Diagnosis(errors.sortedBy { it.pos }, warnings)
+    /** Returns the declaration key for [psi], computing it lazily if [psi] lives in a clean (cached) unit. */
+    fun keyOfPsi(session: KaSession, psi: PsiElement): String? {
+        keyByPsi[psi]?.let { return it }
+        if (psi !is KtDeclaration) {
+            return null
+        }
+
+        val file = psi.containingFile as? KtFile ?: return null
+        val unitId = unitOfFile[file] ?: return null
+        if (unitId in dirtyUnits) {
+            return null
+        }
+
+        val key = with(declarationPass) { session.keyOfCleanDeclaration(psi, unitId) } ?: return null
+        keyByPsi[psi] = key
+        return key
     }
 
-    private data class Diagnostics(val errors: List<CompilerError>, val warnings: List<NullWarning>, val neutral: Int)
+    fun diagnose(onlyUnits: Set<String>? = null): Diagnosis {
+        val diagnostics = collectDiagnostics(onlyUnits)
+        val warnings = diagnostics.warningsByUnit.values.flatten().sortedWith(compareBy({ it.pos }, { it.factory }))
+        return Diagnosis(diagnostics.errors.sortedBy { it.pos }, warnings)
+    }
 
-    private fun collectDiagnostics(): Diagnostics {
+    private fun collectDiagnostics(onlyUnits: Set<String>?): UnitDiagnostics {
         val errors = ArrayList<CompilerError>()
-        val warnings = ArrayList<NullWarning>()
+        val warningsByUnit = TreeMap<String, List<NullWarning>>()
+        val neutralByUnit = TreeMap<String, Int>()
+        for ((unitId, files) in filesByUnit) {
+            if (onlyUnits != null && unitId !in onlyUnits) {
+                continue
+            }
+
+            val unitWarnings = ArrayList<NullWarning>()
+            var neutralErrors = 0
+            for (file in files) {
+                neutralErrors += collectFileDiagnostics(file, errors, unitWarnings)
+            }
+
+            warningsByUnit[unitId] = unitWarnings.sortedWith(compareBy({ it.pos }, { it.factory }))
+            neutralByUnit[unitId] = neutralErrors
+        }
+
+        return UnitDiagnostics(errors, warningsByUnit, neutralByUnit)
+    }
+
+    private fun collectFileDiagnostics(
+        file: KtFile,
+        errors: MutableList<CompilerError>,
+        warnings: MutableList<NullWarning>,
+    ): Int {
         var neutralErrors = 0
-        for (file in allFiles()) {
-            inSession(file) {
-                for (diagnostic in file.collectDiagnostics(KaDiagnosticCheckerFilter.ONLY_COMMON_CHECKERS)) {
-                    fun at(): Pos {
-                        val range = diagnostic.textRanges.firstOrNull() ?: diagnostic.psi.textRange
-                        return pos(file, range.startOffset, range.endOffset)
+        inSession(file) {
+            for (diagnostic in file.collectDiagnostics(KaDiagnosticCheckerFilter.ONLY_COMMON_CHECKERS)) {
+                val range = diagnostic.textRanges.firstOrNull() ?: diagnostic.psi.textRange
+                val at = pos(file, range.startOffset, range.endOffset)
+                when {
+                    diagnostic.severity != KaSeverity.ERROR -> if (diagnostic.factoryName in NULL_WARNINGS) {
+                        val guard = deadGuard(diagnostic.psi)?.let { pos(it) }
+                        warnings += NullWarning(at, diagnostic.factoryName, guard)
                     }
 
-                    when {
-                        diagnostic.severity != KaSeverity.ERROR -> if (diagnostic.factoryName in NULL_WARNINGS) {
-                            val guard = deadGuard(diagnostic.psi)?.let { pos(it) }
-                            warnings += NullWarning(at(), diagnostic.factoryName, guard)
-                        }
+                    diagnostic.factoryName in RESOLUTION_NEUTRAL_ERRORS -> neutralErrors++
 
-                        diagnostic.factoryName in RESOLUTION_NEUTRAL_ERRORS -> neutralErrors++
-
-                        else -> errors += CompilerError(at(), diagnostic.defaultMessage)
-                    }
+                    else -> errors += CompilerError(at, diagnostic.defaultMessage)
                 }
             }
         }
 
-        return Diagnostics(errors, warnings.sortedWith(compareBy({ it.pos }, { it.factory })), neutralErrors)
+        return neutralErrors
     }
-
-    private fun allFiles(): List<KtFile> = filesByUnit.values.flatten()
 
     fun relPath(file: KtFile): String = relPath(root, file)
 
