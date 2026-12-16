@@ -20,7 +20,7 @@ kotlin {
 }
 
 gradlePlugin {
-    website.set("https://github.com/PfauLabs/kotachi")
+    website.set("https://github.com/PfauLabs/kotachi#readme")
     vcsUrl.set("https://github.com/PfauLabs/kotachi.git")
     plugins {
         create("kotachi") {
