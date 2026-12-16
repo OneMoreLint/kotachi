@@ -5,15 +5,19 @@
 # environment unchanged. Settings reach the JVM as -D options only.
 set -eu
 
-self=$0
-while [ -h "$self" ]; do
-    link=$(readlink "$self")
-    case $link in
-        /*) self=$link ;;
-        *) self=$(dirname "$self")/$link ;;
-    esac
-done
-KOTACHI_HOME_DIR=$(cd "$(dirname "$self")/.." && pwd -P)
+resolve_home() {
+    target=$1
+    while [ -h "$target" ]; do
+        link=$(readlink "$target")
+        case $link in
+            /*) target=$link ;;
+            *) target=$(dirname "$target")/$link ;;
+        esac
+    done
+    cd "$(dirname "$target")/.." && pwd -P
+}
+
+KOTACHI_HOME_DIR=$(resolve_home "$0")
 
 if [ -n "${KOTACHI_JAVA_HOME:-}" ]; then
     java_cmd=$KOTACHI_JAVA_HOME/bin/java
@@ -27,9 +31,17 @@ if [ -z "$java_cmd" ] || [ ! -x "$java_cmd" ]; then
     exit 2
 fi
 
-spec=$("$java_cmd" -XshowSettings:properties -version 2>&1 | sed -n 's/^ *java\.specification\.version = //p' | head -n 1)
+java_home=$(resolve_home "$java_cmd")
+spec=
+if [ -r "$java_home/release" ]; then
+    spec=$(sed -n 's/^JAVA_VERSION="\([^"]*\)".*/\1/p' "$java_home/release" | head -n 1)
+fi
+if [ -z "$spec" ]; then
+    spec=$("$java_cmd" -XshowSettings:properties -version 2>&1 | sed -n 's/^ *java\.specification\.version = //p' | head -n 1)
+fi
 major=${spec#1.}
 major=${major%%.*}
+major=${major%%-*}
 case $major in
     '' | *[!0-9]*)
         echo "kotachi: cannot tell the version of $java_cmd; kotachi needs JDK 17 or newer" >&2

@@ -6,9 +6,11 @@ import io.pfaulabs.kotachi.rules.plural
 import io.pfaulabs.kotachi.semantic.Extractor
 import io.pfaulabs.kotachi.semantic.NullWarning
 import io.pfaulabs.kotachi.semantic.Pos
+import io.pfaulabs.kotachi.semantic.UnitModel
 import java.io.PrintStream
 import java.nio.file.Path
 import java.util.TreeMap
+import java.util.TreeSet
 
 /** `kotachi fix`'s own options, next to the [Options] it shares with `check`. */
 data class FixOptions(val dryRun: Boolean = false, val allowDirty: Boolean = false)
@@ -53,7 +55,8 @@ fun fix(session: Session, fixing: FixOptions, viaPlugin: Boolean, out: PrintStre
     val sources = Sources(session.root)
     val active = before.triaged.active.filter { it.fingerprint !in session.accepted }
     val plan = plan(Planner(before.program, sources), active, before.triaged.notes)
-    val fixer = Fixer(session, sources, before.warnings)
+    val fileToUnit = before.program.facts.files.associate { it.path to it.unit }
+    val fixer = Fixer(session, sources, before.warnings, fileToUnit)
     val fixed = try {
         val kept = fixer.keep(plan.changes, emptyList())
         val after = if (kept.isEmpty()) before else fixer.apply(kept, err)
@@ -184,7 +187,12 @@ private class Draft(private val sources: Sources) {
 }
 
 /** Applies sets of changes, checks them with kotachi's frontend, and keeps the largest set that compiles. */
-private class Fixer(private val session: Session, private val sources: Sources, warnings: List<NullWarning>) {
+private class Fixer(
+    private val session: Session,
+    private val sources: Sources,
+    warnings: List<NullWarning>,
+    private val fileToUnit: Map<String, String>,
+) {
     private sealed interface Verdict {
         class Good(val draft: Draft, val followUps: Int) : Verdict
 
@@ -192,6 +200,7 @@ private class Fixer(private val session: Session, private val sources: Sources, 
     }
 
     private val jdk = jdkOf(session.loaded)
+    private val dependents: Map<String, Set<String>> = buildDependents(session.loaded.model.units)
 
     /** The null warnings the code had before the fix: only the ones the fix brings up are its to resolve. */
     private val existing: List<Located> = warnings.mapNotNull { warning ->
@@ -253,7 +262,7 @@ private class Fixer(private val session: Session, private val sources: Sources, 
         var followUps = 0
         for (round in 0..FOLLOW_UP_ROUNDS) {
             sources.write(draft.texts)
-            val diagnosis = Extractor(session.loaded.model, jdk).diagnose()
+            val diagnosis = Extractor(session.loaded.model, jdk).diagnose(affectedUnits(draft.texts.keys))
             diagnosis.errors.firstOrNull()?.let { return Verdict.Bad("${it.pos}: ${it.message}") }
             val fresh = fresh(diagnosis.warnings, draft)
             if (fresh.isEmpty()) {
@@ -273,6 +282,36 @@ private class Fixer(private val session: Session, private val sources: Sources, 
         }
 
         error("unreachable: the last round returns")
+    }
+
+    /** Units that own [files] (including shared common roots) and every unit that depends on them. */
+    private fun affectedUnits(files: Set<String>): Set<String>? {
+        val affected = TreeSet<String>()
+        val queue = ArrayDeque<String>()
+        for (file in files) {
+            val owner = fileToUnit[file] ?: return null
+            if (affected.add(owner)) {
+                queue.addLast(owner)
+            }
+
+            for (unit in session.loaded.model.units) {
+                val inCommon = unit.commonRoots.any { level -> level.any { file.startsWith("$it/") } }
+                if (inCommon && affected.add(unit.id)) {
+                    queue.addLast(unit.id)
+                }
+            }
+        }
+
+        while (queue.isNotEmpty()) {
+            val current = queue.removeFirst()
+            for (dependent in dependents[current].orEmpty()) {
+                if (affected.add(dependent)) {
+                    queue.addLast(dependent)
+                }
+            }
+        }
+
+        return affected
     }
 
     /** The warnings the changes brought up: those not at the place, now, of one the code had before. */
@@ -397,3 +436,14 @@ private fun byRule(rules: List<String>): String =
     rules.groupingBy { it }.eachCount().toSortedMap().entries.joinToString("") { (rule, count) ->
         "  ${count.toString().padStart(COUNT_WIDTH)}  $rule\n"
     }
+
+private fun buildDependents(units: List<UnitModel>): Map<String, Set<String>> {
+    val map = TreeMap<String, TreeSet<String>>()
+    for (unit in units) {
+        for (dep in (unit.dependencies + unit.friends).toSortedSet()) {
+            map.getOrPut(dep) { TreeSet() }.add(unit.id)
+        }
+    }
+
+    return map
+}

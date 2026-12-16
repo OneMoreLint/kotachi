@@ -2,11 +2,15 @@ package io.pfaulabs.kotachi
 
 import io.pfaulabs.kotachi.semantic.ProjectModel
 import io.pfaulabs.kotachi.semantic.UnitModel
+import io.pfaulabs.kotachi.semantic.kotachiCacheRoot
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
 import java.util.SortedSet
 import java.util.TreeSet
 import kotlin.io.path.exists
@@ -93,12 +97,16 @@ data class LoadedModel(
 )
 
 private const val MODEL_FORMAT_VERSION = 2
+private const val MODEL_HASH_LENGTH = 24
+private const val INIT_SCRIPT_NAME = "kotachi-model.init.gradle"
+private const val INIT_SCRIPT_RESOURCE = "/io/pfaulabs/kotachi/$INIT_SCRIPT_NAME"
 private val json = Json { ignoreUnknownKeys = false }
 
 /**
  * Runs the project's own Gradle with kotachi's init script and reads back the model it
  * writes. kotachi writes nothing into the project: the init script and the model live in a
- * fresh temporary directory that is deleted afterwards, so every model is from this run.
+ * deterministic directory under kotachi's user cache, so Gradle can reuse its configuration
+ * cache across runs while stale model files from removed subprojects are cleared first.
  * Gradle itself keeps its usual `.gradle/` and runs the build's source generators into
  * `build/`, as any `./gradlew` command would.
  */
@@ -110,39 +118,28 @@ class GradleModelLoader(private val buildRoot: Path, private val progress: Progr
         }
 
         val runner = gradleCommand()
-        val work = Files.createTempDirectory("kotachi-")
-        try {
-            val initScript = work.resolve("kotachi-model.init.gradle")
-            val script = GradleModelLoader::class.java.getResourceAsStream(
-                "/io/pfaulabs/kotachi/kotachi-model.init.gradle",
+        val cache = kotachiCacheRoot()
+        val initScript = installInitScript(cache)
+        val modelDir = prepareModelDir(cache, buildRoot)
+        val command = runner +
+            listOf(
+                "--init-script", initScript.toString(),
+                "-Pkotachi.modelDir=$modelDir",
+                "-Pkotachi.version=${Version.current}",
+                "-Pkotachi.needArtifacts=${exclude.isNotEmpty()}",
+                "--warning-mode=none",
+                "--console=plain",
+                "--quiet",
+                "kotachiModel",
             )
-                ?: throw ToolError("the kotachi distribution is incomplete: the Gradle init script is missing")
-            script.use { Files.copy(it, initScript) }
-            val modelDir = work.resolve("model")
-            val command = runner +
-                listOf(
-                    "--init-script", initScript.toString(),
-                    "-Pkotachi.modelDir=$modelDir",
-                    "-Pkotachi.version=${Version.current}",
-                    "--no-configuration-cache",
-                    // Isolated projects need the configuration cache, which this run leaves off.
-                    "-Dorg.gradle.isolated-projects=false",
-                    "--warning-mode=none",
-                    "--console=plain",
-                    "--quiet",
-                    "kotachiModel",
-                )
-            progress.say("loading the Gradle build model")
-            val result = runProcess(command, buildRoot)
-            if (result.exitCode != 0) {
-                val tail = result.stderr.lines().filter { it.isNotBlank() }.takeLast(40).joinToString("\n")
-                throw ToolError("Gradle could not load the build model (exit code ${result.exitCode}):\n$tail")
-            }
-
-            return read(modelDir, exclude)
-        } finally {
-            work.toFile().deleteRecursively()
+        progress.say("loading the Gradle build model")
+        val result = runProcess(command, buildRoot)
+        if (result.exitCode != 0) {
+            val tail = result.stderr.lines().filter { it.isNotBlank() }.takeLast(40).joinToString("\n")
+            throw ToolError("Gradle could not load the build model (exit code ${result.exitCode}):\n$tail")
         }
+
+        return read(modelDir, exclude)
     }
 
     private fun read(modelDir: Path, exclude: List<String>): LoadedModel {
@@ -438,6 +435,45 @@ fun runProcess(command: List<String>, dir: Path): ProcessResult {
     reader.join()
 
     return ProcessResult(process.waitFor(), stdout, stderr)
+}
+
+private fun installInitScript(cache: Path): Path {
+    val bytes = GradleModelLoader::class.java.getResourceAsStream(INIT_SCRIPT_RESOURCE)?.use { it.readBytes() }
+        ?: throw ToolError("the kotachi distribution is incomplete: the Gradle init script is missing")
+    val dir = cache.resolve("init").resolve(Version.current)
+    val target = dir.resolve(INIT_SCRIPT_NAME)
+    if (target.isRegularFile() && Files.readAllBytes(target).contentEquals(bytes)) {
+        return target
+    }
+
+    Files.createDirectories(dir)
+    val temp = Files.createTempFile(dir, INIT_SCRIPT_NAME, ".tmp")
+    try {
+        Files.write(temp, bytes)
+        try {
+            Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        } catch (_: AtomicMoveNotSupportedException) {
+            Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING)
+        }
+    } finally {
+        Files.deleteIfExists(temp)
+    }
+
+    return target
+}
+
+private fun prepareModelDir(cache: Path, buildRoot: Path): Path {
+    val digest = MessageDigest.getInstance("SHA-256")
+        .digest(buildRoot.toRealPath().toString().toByteArray(Charsets.UTF_8))
+    val key = digest.joinToString("") { "%02x".format(it) }.take(MODEL_HASH_LENGTH)
+    val modelDir = cache.resolve("models").resolve(key)
+    Files.createDirectories(modelDir)
+    @Suppress("ForbiddenMethodCall") // deleting every stale model file; order does not matter
+    for (file in modelDir.listDirectoryEntries("*.json")) {
+        Files.deleteIfExists(file)
+    }
+
+    return modelDir
 }
 
 private val TEST_SUPPORT_NAME = Regex(

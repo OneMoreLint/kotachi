@@ -10,7 +10,6 @@ import org.gradle.api.initialization.Settings
 import org.gradle.api.provider.Property
 import org.gradle.api.provider.ValueSource
 import org.gradle.api.provider.ValueSourceParameters
-import org.gradle.api.tasks.Delete
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -28,33 +27,47 @@ class KotachiPlugin : Plugin<Settings> {
         val buildRoot = settings.rootDir
         val modelDir = File(buildRoot, "build/kotachi/model")
         val extra = gradle.extensions.extraProperties
-        extra.set("kotachi.modelDir", modelDir.absolutePath)
-        extra.set("kotachi.version", PluginInfo.version)
         // Installed through a value source: files it writes are not configuration cache inputs, so the
         // first build does not invalidate the cache entry it stores.
         val script = settings.providers.of(InitScriptSource::class.java) {
             it.parameters.dir.set(File(gradle.gradleUserHomeDir, "kotachi/${PluginInfo.version}").absolutePath)
         }.get()
-        gradle.apply { it.from(script) }
 
         val cacheDir = File(gradle.gradleUserHomeDir, "kotachi/dists")
         val offline = gradle.startParameter.isOffline
+        val toml = settings.providers.fileContents(settings.layout.rootDirectory.file("kotachi.toml")).asText
         // Every project's path comes from settings, since a project may not look at the others
         // (isolated projects).
         gradle.settingsEvaluated { evaluated ->
-            val modelTasks = projectPaths(evaluated.rootProject).map { "${it.removeSuffix(":")}:kotachiModel" }
+            val paths = projectPaths(evaluated.rootProject)
             val configuration = extension.toConfiguration()
-            gradle.lifecycle.beforeProject(AddTasks(buildRoot, modelDir, cacheDir, offline, modelTasks, configuration))
+            val cliExclude = gradle.startParameter.taskRequests.any { req ->
+                req.args.any { it == "--exclude" || it.startsWith("--exclude=") }
+            }
+            val tomlExclude = configuration == null && toml.orNull?.let { EXCLUDE_KEY.containsMatchIn(it) } == true
+            val needArtifacts = configuration?.exclude?.isNotEmpty() == true || cliExclude || tomlExclude
+            extra.set("kotachi.modelDir", modelDir.absolutePath)
+            extra.set("kotachi.version", PluginInfo.version)
+            extra.set("kotachi.needArtifacts", needArtifacts.toString())
+            gradle.apply { it.from(script) }
+            gradle.lifecycle.beforeProject(
+                AddTasks(buildRoot, modelDir, cacheDir, offline, paths, configuration),
+            )
         }
     }
 }
 
+private val EXCLUDE_KEY = Regex("""(?m)^\s*exclude\s*=""")
+
 private fun projectPaths(project: ProjectDescriptor): List<String> =
     listOf(project.path) + project.children.sortedBy { it.path }.flatMap { projectPaths(it) }
 
+private fun modelFileName(path: String): String =
+    if (path == ":") "_root.json" else "${path.substring(1).replace(":", "__")}.json"
+
 /**
- * Runs in each project before its build script: `kotachiCheck` in the root project, and the task
- * dependencies of `kotachiModel` and `check`. Gradle copies it into every project, so it holds
+ * Runs in each project before its build script: `kotachiCheck` and `kotachiFix` in the root
+ * project, and the task dependency of `check`. Gradle copies it into every project, so it holds
  * only plain values.
  */
 private class AddTasks(
@@ -62,12 +75,11 @@ private class AddTasks(
     private val modelDir: File,
     private val cacheDir: File,
     private val offline: Boolean,
-    private val modelTasks: List<String>,
+    private val projectPaths: List<String>,
     private val settings: Configuration?,
 ) : IsolatedAction<Project> {
     override fun execute(project: Project) {
         if (project.path == ":") {
-            project.tasks.register("kotachiCleanModel", Delete::class.java) { it.delete(modelDir) }
             project.tasks.register("kotachiCheck", KotachiCheck::class.java) { task ->
                 task.group = "verification"
                 task.description = "Runs kotachi, the whole-program Kotlin linter, on this build."
@@ -81,9 +93,8 @@ private class AddTasks(
         }
 
         project.tasks.configureEach { task ->
-            when (task.name) {
-                "kotachiModel" -> task.dependsOn(":kotachiCleanModel")
-                "check" -> task.dependsOn(":kotachiCheck")
+            if (task.name == "check") {
+                task.dependsOn(":kotachiCheck")
             }
         }
     }
@@ -91,11 +102,12 @@ private class AddTasks(
     private fun configure(project: Project, task: KotachiTask) {
         task.buildRoot.set(buildRoot)
         task.modelDir.set(modelDir)
+        task.expectedModelFiles.set(projectPaths.map(::modelFileName))
         task.distributionHome.set(project.providers.gradleProperty("kotachi.home"))
         task.cacheDir.set(cacheDir)
         task.offline.set(offline)
         task.settings.set(settings)
-        task.dependsOn(modelTasks)
+        task.dependsOn(projectPaths.map { "${it.removeSuffix(":")}:kotachiModel" })
     }
 }
 

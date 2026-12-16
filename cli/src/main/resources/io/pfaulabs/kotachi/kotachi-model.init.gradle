@@ -24,6 +24,7 @@ def extra = gradle.extensions.extraProperties
 def setting = { String name -> extra.has(name) ? extra.get(name) : gradle.startParameter.projectProperties.get(name) }
 def modelDir = setting('kotachi.modelDir')
 def kotachiVersion = setting('kotachi.version')
+def needArtifacts = setting('kotachi.needArtifacts')?.toString() != 'false'
 // A build that applies the plugin and is also run by the CLI gets the CLI's tasks, which come first.
 if (modelDir == null || extra.has('kotachi.modelRegistered')) {
     return
@@ -280,8 +281,10 @@ def modelSpec = { Project project ->
     def spec = [model: model, units: []]
     // When kotachi does not read it from source (another target, or left out with --exclude), the modules
     // that depend on it compile against what its variants publish.
-    spec.artifacts = project.configurations.toList().findAll { it.canBeConsumed && !it.canBeResolved }
-        .collectEntries { [(it.name): it.outgoing.artifacts.files] }
+    if (needArtifacts || !isSourceProject(project) || !model.unsupported.isEmpty()) {
+        spec.artifacts = project.configurations.toList().findAll { it.canBeConsumed && !it.canBeResolved }
+            .collectEntries { [(it.name): it.outgoing.artifacts.files] }
+    }
     def android = hasAndroidVariants(project)
     def multiplatform = multiplatformTarget(project) != null
     // The multiplatform Android library plugin: no variants, but the platform classes all the same.
@@ -547,7 +550,7 @@ def writeModel = { Map spec, File out ->
         unit
     }
     out.parentFile.mkdirs()
-    out.text = JsonOutput.prettyPrint(JsonOutput.toJson(model))
+    out.text = JsonOutput.toJson(model)
 }
 
 def configureProject = { Project project ->

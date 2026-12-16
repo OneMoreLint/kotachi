@@ -99,6 +99,9 @@ internal class FrameBuilder(private val walker: FileWalker) {
         val inlineCallee = (callee as? KaNamedFunctionSymbol)?.isInline == true ||
             (callee as? KaConstructorSymbol)?.containingClassId?.asFqNameString() in ARRAY_CLASSES
         val inline = inlineCallee && parameter != null && !parameter.isNoinline
+        if (inline) {
+            return Frame(kind = "lambda", callee = calleeId, suspend = suspend, inline = true, pos = framePos)
+        }
 
         return Frame(
             kind = "lambda",
@@ -106,7 +109,7 @@ internal class FrameBuilder(private val walker: FileWalker) {
             calleeArgs = calleeArguments(call),
             dispatcher = callDispatcher(call),
             suspend = suspend,
-            inline = inline,
+            inline = false,
             chained = chainedCalls(call),
             pos = framePos,
         )
@@ -187,7 +190,7 @@ internal class FrameBuilder(private val walker: FileWalker) {
         val original = if (raw is KaCallableSymbol) raw.fakeOverrideOriginal else raw
         if (original is KaValueParameterSymbol) {
             val psi = original.psi as? KtParameter ?: return null
-            return walker.keyByPsi[psi]?.let { it to false }
+            return walker.keyOfPsi(this, psi)?.let { it to false }
         }
 
         val symbol = unwrapMemberOwner(original) ?: return null
@@ -212,7 +215,8 @@ internal class FrameBuilder(private val walker: FileWalker) {
             val psi = current.psi
             if (psi != null) {
                 val file = psi.containingFile
-                val key = if (file is KtFile && walker.unitOfFile.containsKey(file)) walker.keyByPsi[psi] else null
+                val inProject = file is KtFile && walker.unitOfFile.containsKey(file)
+                val key = if (inProject) walker.keyOfPsi(this, psi) else null
                 return key to generated
             }
 

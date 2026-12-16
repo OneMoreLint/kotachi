@@ -9,6 +9,7 @@ import org.gradle.api.GradleException
 import org.gradle.api.file.ArchiveOperations
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.FileSystemOperations
+import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.Internal
@@ -41,6 +42,9 @@ abstract class KotachiTask : DefaultTask() {
 
     @get:Internal
     abstract val modelDir: DirectoryProperty
+
+    @get:Internal
+    abstract val expectedModelFiles: ListProperty<String>
 
     /** A kotachi install (the directory with `bin` and `lib`) to run instead of the release. */
     @get:Internal
@@ -97,6 +101,7 @@ abstract class KotachiTask : DefaultTask() {
      * [writeBaseline] are `kotachiCheck`'s.
      */
     protected fun run(fixing: Fixing?, format: String? = null, writeBaseline: String? = null): Outcome {
+        removeStaleModels()
         val root = buildRoot.get().asFile
         val home = distributionHome.map { File(it) }.orNull ?: release()
         if (!File(home, CLASSPATH_JAR).isFile) {
@@ -123,6 +128,23 @@ abstract class KotachiTask : DefaultTask() {
         }
         queue.await()
         return ObjectInputStream(result.inputStream()).use { it.readObject() as Outcome }
+    }
+
+    private fun removeStaleModels() {
+        val dir = modelDir.get().asFile.toPath()
+        if (!Files.isDirectory(dir)) {
+            return
+        }
+
+        val expected = expectedModelFiles.get().toSet()
+        @Suppress("ForbiddenMethodCall") // deleting stale models; order does not matter
+        Files.newDirectoryStream(dir, "*.json").use { entries ->
+            for (entry in entries) {
+                if (entry.fileName.toString() !in expected) {
+                    Files.deleteIfExists(entry)
+                }
+            }
+        }
     }
 
     private fun request(root: File, format: String?, writeBaseline: String?): Request {

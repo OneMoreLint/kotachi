@@ -6,6 +6,7 @@ import com.intellij.psi.util.PsiTreeUtil
 import org.jetbrains.kotlin.analysis.api.KaSession
 import org.jetbrains.kotlin.analysis.api.symbols.KaCallableSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaClassSymbol
+import org.jetbrains.kotlin.analysis.api.symbols.KaFunctionSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaPropertyAccessorSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaValueParameterSymbol
@@ -17,22 +18,29 @@ import org.jetbrains.kotlin.idea.references.KtReference
 import org.jetbrains.kotlin.idea.references.KtSimpleNameReference
 import org.jetbrains.kotlin.kdoc.psi.api.KDoc
 import org.jetbrains.kotlin.psi.KtAnnotationEntry
+import org.jetbrains.kotlin.psi.KtArrayAccessExpression
 import org.jetbrains.kotlin.psi.KtBreakExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtCallableReferenceExpression
 import org.jetbrains.kotlin.psi.KtClassBody
 import org.jetbrains.kotlin.psi.KtClassInitializer
 import org.jetbrains.kotlin.psi.KtClassOrObject
+import org.jetbrains.kotlin.psi.KtCollectionLiteralExpression
 import org.jetbrains.kotlin.psi.KtConstructorCalleeExpression
+import org.jetbrains.kotlin.psi.KtConstructorDelegationReferenceExpression
 import org.jetbrains.kotlin.psi.KtDeclaration
+import org.jetbrains.kotlin.psi.KtDestructuringDeclarationEntry
 import org.jetbrains.kotlin.psi.KtElement
+import org.jetbrains.kotlin.psi.KtEnumEntrySuperclassReferenceExpression
 import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtFile
+import org.jetbrains.kotlin.psi.KtFileAnnotationList
 import org.jetbrains.kotlin.psi.KtForExpression
 import org.jetbrains.kotlin.psi.KtFunctionLiteral
 import org.jetbrains.kotlin.psi.KtImportDirective
 import org.jetbrains.kotlin.psi.KtLabeledExpression
 import org.jetbrains.kotlin.psi.KtLoopExpression
+import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtOperationReferenceExpression
 import org.jetbrains.kotlin.psi.KtPackageDirective
@@ -49,21 +57,28 @@ import org.jetbrains.kotlin.psi.KtSuperTypeList
 import org.jetbrains.kotlin.psi.KtTypeReference
 import org.jetbrains.kotlin.psi.KtUnaryExpression
 import org.jetbrains.kotlin.psi.KtUserType
+import org.jetbrains.kotlin.psi.KtValueArgument
 import org.jetbrains.kotlin.psi.KtValueArgumentName
 import org.jetbrains.kotlin.psi.KtWhileExpressionBase
 import org.jetbrains.kotlin.psi.psiUtil.getStrictParentOfType
+import java.util.IdentityHashMap
 import java.util.TreeSet
 
 private class FileScope(val unit: UnitModel, val generatedFile: Boolean)
 
 /** Second pass over every Kotlin file: resolves references and declaration relations. */
-internal class ReferencePass(private val walker: FileWalker, private val frameBuilder: FrameBuilder) {
+internal class ReferencePass(
+    private val walker: FileWalker,
+    private val frameBuilder: FrameBuilder,
+    private val directives: DirectiveReader,
+) {
     private val argumentFlow = ArgumentFlow(walker, frameBuilder)
     private val callArguments = CallArguments(walker)
 
     fun KaSession.references(file: KtFile) {
         val unit = walker.unitById.getValue(walker.unitOfFile.getValue(file))
         val scope = FileScope(unit, walker.fileFacts.getValue(walker.relPath(file)).isGenerated)
+        val directCalls = IdentityHashMap<KtCallExpression, Boolean>() // determinism: lookup only
         file.accept(
             object : PsiRecursiveElementWalkingVisitor() {
                 override fun visitElement(element: PsiElement) {
@@ -74,43 +89,41 @@ internal class ReferencePass(private val walker: FileWalker, private val frameBu
                             element.importedReference?.let { imported ->
                                 val name = (imported as? KtQualifiedExpression)?.selectorExpression ?: imported
                                 (name as? KtSimpleNameExpression)?.let {
-                                    reference(it, scope, RefKind.IMPORT)
+                                    reference(it, scope, RefKind.IMPORT, directCalls)
                                 }
                             }
                             return
                         }
 
-                        is KtStringTemplateExpression -> {
-                            val text = element.entries.joinToString("") { it.text }
-                            if (!element.hasInterpolation() && DOTTED_NAME.matches(text)) {
-                                walker.stringNames += text.replace('$', '.')
-                            }
-
-                            // Source code a test compiles (an annotation processor's test): what it imports.
-                            SOURCE_IMPORT.findAll(text).forEach { walker.stringNames += it.groupValues[1] }
-
-                            reference(element, scope, null)
+                        is KtAnnotationEntry -> if (element.parent !is KtFileAnnotationList &&
+                            walker.pos(element).toString() !in walker.suppressions
+                        ) {
+                            with(directives) { suppression(element, "declaration") }
                         }
 
-                        is KtElement -> reference(element, scope, null)
+                        is KtStringTemplateExpression -> recordStringNames(element, walker.stringNames)
+
+                        is KtCallExpression -> {}
+
+                        is KtElement -> if (isReferenceable(element)) {
+                            reference(element, scope, null, directCalls)
+                        }
                     }
 
                     super.visitElement(element)
+                }
+
+                override fun elementFinished(element: PsiElement) {
+                    if (element is KtCallExpression && element !in directCalls) {
+                        reference(element, scope, null, directCalls)
+                    }
                 }
             },
         )
         // Overrides and supertypes need every key, so they are resolved in this pass.
-        file.accept(
-            object : PsiRecursiveElementWalkingVisitor() {
-                override fun visitElement(element: PsiElement) {
-                    if (element is KtDeclaration) {
-                        walker.keyByPsi[element]?.let { key -> relations(element, key) }
-                    }
-
-                    super.visitElement(element)
-                }
-            },
-        )
+        for ((element, key) in walker.declsByFile[file].orEmpty()) {
+            relations(element, key)
+        }
     }
 
     private fun KaSession.relations(element: KtDeclaration, key: String) {
@@ -150,7 +163,15 @@ internal class ReferencePass(private val walker: FileWalker, private val frameBu
         else -> "*"
     }
 
-    private fun KaSession.reference(element: KtElement, scope: FileScope, forcedKind: RefKind?) {
+    private fun KaSession.reference(
+        element: KtElement,
+        scope: FileScope,
+        forcedKind: RefKind?,
+        directCalls: MutableMap<KtCallExpression, Boolean>,
+    ) {
+        val calleeOf = (element as? KtNameReferenceExpression)
+            ?.let { it.parent as? KtCallExpression }
+            ?.takeIf { it.calleeExpression == element }
         for (reference in element.references) {
             if (reference !is KtReference) {
                 continue
@@ -160,6 +181,10 @@ internal class ReferencePass(private val walker: FileWalker, private val frameBu
                 reference.resolveToSymbols()
             } catch (_: IllegalStateException) {
                 continue
+            }
+
+            if (calleeOf != null && symbols.any { it is KaFunctionSymbol && it !is KaPropertyAccessorSymbol }) {
+                directCalls[calleeOf] = true
             }
 
             for (symbol in symbols) {
@@ -176,37 +201,46 @@ internal class ReferencePass(private val walker: FileWalker, private val frameBu
         forcedKind: RefKind?,
     ) {
         // `=`, `+=` and `++` on a property resolve to its setter: the WRITE on its name says it all.
-        val accessor = symbol is KaVariableSymbol || symbol is KaPropertyAccessorSymbol
-        if (accessor && isAssignmentOperator(element)) {
+        if (isAccessorSymbol(symbol) && isAssignmentOperator(element)) {
             return
         }
 
         val (target, viaGenerated) = with(frameBuilder) { targetOf(symbol) } ?: return
         val kind = forcedKind ?: kindOf(element, reference)
+        val external = target.startsWith("ext|")
+        if (external && kind != RefKind.CALL) {
+            return
+        }
+
         val from = if (kind == RefKind.IMPORT) null else enclosingKey(element)
-        val flags = referenceFlags(element, scope.unit, scope.generatedFile || viaGenerated, kind)
+        val flags = referenceFlags(element, scope, viaGenerated, kind)
         val args = with(callArguments) { arguments(element, symbol, kind, target, from) }
-        val frames = if (kind == RefKind.IMPORT) emptyList() else with(frameBuilder) { frames(element) }
-        val (argOf, flowsInto) = with(argumentFlow) { flowOf(element, kind) }
-        val statement = if (kind == RefKind.WRITE) removableStatement(element) else null
+        val frames = if (kind == RefKind.CALL) with(frameBuilder) { frames(element) } else emptyList()
+        val (argOf, flowsInto) = with(argumentFlow) { flowOf(element, kind, external, scope.unit.isTest) }
+        val statement = removableStatement(element, kind)
         walker.refs += Ref(from, target, kind, walker.pos(element), flags, args, frames, argOf, flowsInto, statement)
     }
 
-    private fun removableStatement(element: KtElement): Pos? =
-        (element as? KtSimpleNameExpression)?.let { removableWrite(it) }?.let { walker.pos(it) }
+    private fun removableStatement(element: KtElement, kind: RefKind): Pos? {
+        if (kind != RefKind.WRITE) {
+            return null
+        }
+
+        return (element as? KtSimpleNameExpression)?.let { removableWrite(it) }?.let { walker.pos(it) }
+    }
 
     private fun KaSession.referenceFlags(
         element: KtElement,
-        unit: UnitModel,
-        generated: Boolean,
+        scope: FileScope,
+        viaGenerated: Boolean,
         kind: RefKind,
     ): List<String> {
         val flags = TreeSet<String>()
-        if (unit.isTest) {
+        if (scope.unit.isTest) {
             flags += "test"
         }
 
-        if (generated) {
+        if (scope.generatedFile || viaGenerated) {
             flags += "generated"
         }
 
@@ -265,6 +299,36 @@ internal class ReferencePass(private val walker: FileWalker, private val frameBu
 
         return element.getStrictParentOfType<KtClassOrObject>()?.let { walker.keyByPsi[it] }
     }
+}
+
+private fun isAccessorSymbol(symbol: KaSymbol): Boolean =
+    symbol is KaVariableSymbol || symbol is KaPropertyAccessorSymbol
+
+private fun recordStringNames(element: KtStringTemplateExpression, stringNames: MutableSet<String>) {
+    val text = element.entries.joinToString("") { it.text }
+    if (!element.hasInterpolation() && DOTTED_NAME.matches(text)) {
+        stringNames += text.replace('$', '.')
+    }
+
+    // Source code a test compiles (an annotation processor's test): what it imports.
+    SOURCE_IMPORT.findAll(text).forEach { stringNames += it.groupValues[1] }
+}
+
+/** Non-KDoc PSI elements that can carry a [KtReference] (excluding `KtLabelReferenceExpression`, local jumps only). */
+private fun isReferenceable(element: PsiElement): Boolean = when (element) {
+    is KtNameReferenceExpression,
+    is KtOperationReferenceExpression,
+    is KtArrayAccessExpression,
+    is KtValueArgument,
+    is KtDestructuringDeclarationEntry,
+    is KtForExpression,
+    is KtPropertyDelegate,
+    is KtCollectionLiteralExpression,
+    is KtConstructorDelegationReferenceExpression,
+    is KtEnumEntrySuperclassReferenceExpression,
+    -> true
+
+    else -> false
 }
 
 /** The innermost call of `option("--x").int().default(1)` or `parser.option(...)`. */

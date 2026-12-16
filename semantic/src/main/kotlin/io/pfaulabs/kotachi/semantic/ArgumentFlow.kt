@@ -20,8 +20,17 @@ import org.jetbrains.kotlin.psi.KtValueArgumentList
 /** The calls a reference's value flows into: [Ref.argOf] and [Ref.flowsInto]. */
 internal class ArgumentFlow(private val walker: FileWalker, private val frameBuilder: FrameBuilder) {
     /** [Ref.argOf] and [Ref.flowsInto] of a reference of [kind] at [element]. */
-    fun KaSession.flowOf(element: KtElement, kind: RefKind): Pair<String?, List<String>> =
-        argumentOf(element, kind) to flowsInto(element, kind)
+    fun KaSession.flowOf(
+        element: KtElement,
+        kind: RefKind,
+        external: Boolean,
+        isTest: Boolean,
+    ): Pair<String?, List<String>> {
+        val testExternalCall = external && kind == RefKind.CALL && isTest
+        val argOf = if (!external || testExternalCall) argumentOf(element, kind) else null
+        val flowsInto = if (testExternalCall) flowsInto(element) else emptyList()
+        return argOf to flowsInto
+    }
 
     /**
      * The function whose argument contains [element], within the same declaration: the call
@@ -58,11 +67,7 @@ internal class ArgumentFlow(private val walker: FileWalker, private val frameBui
      * receiver (`Instant.now().plus(ttl)`). A call it is an argument of also brings the calls its receiver chain
      * is built from, as `assertThat(x)` in `assertThat(x).isAfter(Instant.now())`.
      */
-    private fun KaSession.flowsInto(element: KtElement, kind: RefKind): List<String> {
-        if (kind != RefKind.CALL) {
-            return emptyList()
-        }
-
+    private fun KaSession.flowsInto(element: KtElement): List<String> {
         val calls = ArrayList<KtElement>()
         var child: PsiElement = element
         var p: PsiElement? = element.parent

@@ -86,6 +86,10 @@ internal class DirectiveReader(private val walker: FileWalker) {
     }
 
     private fun directives(file: KtFile): List<Directive> {
+        if ("kotachi-ignore" !in file.text) {
+            return emptyList()
+        }
+
         val result = ArrayList<Directive>()
         file.accept(
             object : PsiRecursiveElementWalkingVisitor() {
@@ -141,9 +145,10 @@ internal class DirectiveReader(private val walker: FileWalker) {
 
     /** Lines with at least one token that is not whitespace or a comment. */
     private fun codeLines(file: KtFile): Int {
-        val lines = TreeSet<Int>()
         val starts = walker.lineStartsOf(file)
-        fun lineOf(offset: Int): Int = starts.binarySearch(offset).let { if (it >= 0) it else -it - 2 }
+        var lineIdx = 0
+        var lastLine = -1
+        var count = 0
 
         file.accept(
             object : PsiRecursiveElementWalkingVisitor() {
@@ -154,7 +159,19 @@ internal class DirectiveReader(private val walker: FileWalker) {
                     }
 
                     if (element.firstChild == null && element !is PsiWhiteSpace && element.textLength > 0) {
-                        lines += lineOf(element.textRange.startOffset)
+                        val offset = element.textRange.startOffset
+                        if (offset < starts[lineIdx]) {
+                            lineIdx = 0
+                        }
+
+                        while (lineIdx + 1 < starts.size && starts[lineIdx + 1] <= offset) {
+                            lineIdx++
+                        }
+
+                        if (lineIdx != lastLine) {
+                            count++
+                            lastLine = lineIdx
+                        }
                     }
 
                     super.visitElement(element)
@@ -162,7 +179,7 @@ internal class DirectiveReader(private val walker: FileWalker) {
             },
         )
 
-        return lines.size
+        return count
     }
 }
 
