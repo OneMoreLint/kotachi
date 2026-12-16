@@ -7,9 +7,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/OneMoreLint/kotachi/releases/latest"><img src="https://img.shields.io/github/v/release/OneMoreLint/kotachi" alt="Latest release"></a>
+  <a href="https://github.com/PfauLabs/kotachi/releases/latest"><img src="https://img.shields.io/github/v/release/PfauLabs/kotachi" alt="Latest release"></a>
   <a href="https://plugins.gradle.org/plugin/io.pfaulabs.kotachi"><img src="https://img.shields.io/gradle-plugin-portal/v/io.pfaulabs.kotachi" alt="Gradle plugin"></a>
-  <a href="https://github.com/OneMoreLint/kotachi/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/OneMoreLint/kotachi/ci.yml?label=CI" alt="CI"></a>
+  <a href="https://github.com/PfauLabs/kotachi/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/PfauLabs/kotachi/ci.yml?label=CI" alt="CI"></a>
   <a href="#getting-started"><img src="https://img.shields.io/badge/Kotlin%202.2%2B-JDK%2017%2B-2f81f7" alt="Analyzes Kotlin 2.2+, runs on JDK 17+"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
 </p>
@@ -49,8 +49,8 @@ Runs on **JDK 17+** and analyzes **Kotlin 2.2+** JVM, Android, and Kotlin Multip
 The Gradle plugin is the recommended setup. To run `kotachi` outside Gradle:
 
 ```bash
-brew install OneMoreLint/tap/kotachi
-# or: curl -LsSf https://github.com/OneMoreLint/kotachi/releases/latest/download/install.sh | sh
+brew install PfauLabs/tap/kotachi
+# or: curl -LsSf https://github.com/PfauLabs/kotachi/releases/latest/download/install.sh | sh
 
 kotachi check . --profile slop
 kotachi check . --format json
@@ -78,16 +78,16 @@ Every batch is verified by kotachi's K2 frontend; any breaking edit is bisected 
 
 Every diagnostic carries `evidence`, a concrete `fix`, `legit_if`, a ready-to-paste `suppress` comment, and a line-free `fingerprint` — so an agent repairs the code instead of muting warnings.
 
-Install the [OneMoreLint agent plugin](https://github.com/OneMoreLint/agent-plugins) once for Claude Code, Codex, and Antigravity (covers `tsuka`, `korsai`, `kotachi`, and `jakiri`):
+Install the [Pfau Labs agent plugin](https://github.com/PfauLabs/agent-plugins) once for Claude Code, Codex, and Antigravity (covers `tsuka`, `korsai`, `kotachi`, and `jakiri`):
 
 ```bash
 # Claude Code
-claude plugin install onemorelint --marketplace OneMoreLint/agent-plugins
+claude plugin install onemorelint --marketplace PfauLabs/agent-plugins
 # Codex
-codex plugin marketplace add OneMoreLint/agent-plugins
+codex plugin marketplace add PfauLabs/agent-plugins
 codex plugin add onemorelint@onemorelint
 # Antigravity
-agy plugin install https://github.com/OneMoreLint/agent-plugins
+agy plugin install https://github.com/PfauLabs/agent-plugins
 ```
 
 Without the plugin, add one line to your `AGENTS.md` or `CLAUDE.md`:
@@ -222,4 +222,4 @@ class LegacyHook
 
 ---
 
-Part of [OneMoreLint](https://github.com/OneMoreLint) alongside [`tsuka`](https://github.com/OneMoreLint/tsuka) (TypeScript), [`korsai`](https://github.com/OneMoreLint/korsai) (Rust), and [`jakiri`](https://github.com/OneMoreLint/jakiri) (Java). Development invariants are in [`AGENTS.md`](AGENTS.md). Licensed under [MIT](LICENSE).
+Part of the [Pfau Labs `#deslop` linters](https://github.com/orgs/PfauLabs/repositories?q=topic:deslop) alongside [`tsuka`](https://github.com/PfauLabs/tsuka) (TypeScript), [`korsai`](https://github.com/PfauLabs/korsai) (Rust), and [`jakiri`](https://github.com/PfauLabs/jakiri) (Java). Development invariants are in [`AGENTS.md`](AGENTS.md). Licensed under [MIT](LICENSE).

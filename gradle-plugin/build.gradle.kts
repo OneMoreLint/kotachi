@@ -20,8 +20,8 @@ kotlin {
 }
 
 gradlePlugin {
-    website.set("https://github.com/OneMoreLint/kotachi")
-    vcsUrl.set("https://github.com/OneMoreLint/kotachi.git")
+    website.set("https://github.com/PfauLabs/kotachi")
+    vcsUrl.set("https://github.com/PfauLabs/kotachi.git")
     plugins {
         create("kotachi") {
             id = "io.pfaulabs.kotachi"
@@ -29,7 +29,7 @@ gradlePlugin {
             displayName = "kotachi"
             description = "Deterministic whole-program Kotlin linter against AI slop: dead code, overwide " +
                 "contracts, blocking calls in coroutines. Adds kotachiCheck to every check."
-            tags.set(listOf("kotlin", "android", "linter", "static-analysis", "code-quality", "ai-slop"))
+            tags.set(listOf("kotlin", "android", "linter", "static-analysis", "code-quality", "deslop"))
             compatibility {
                 features {
                     configurationCache = true
