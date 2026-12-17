@@ -6,6 +6,8 @@ All notable changes to `kotachi` are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-17
+
 ### Fixed
 
 - `inert-config-field`: exclude database entity classes annotated with `[boilerplate] entity_annotations`
@@ -244,7 +246,8 @@ All notable changes to `kotachi` are documented here. The format follows
   are kept. Java-only modules of the build are read (with their annotation processors' output) so
   Kotlin code that uses them resolves, and the build's Java toolchain is the JDK analyzed against.
 
-[unreleased]: https://github.com/OneMoreLint/kotachi/compare/v0.9.0...HEAD
+[unreleased]: https://github.com/OneMoreLint/kotachi/compare/v0.9.1...HEAD
+[0.9.1]: https://github.com/OneMoreLint/kotachi/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/OneMoreLint/kotachi/compare/v0.8.1...v0.9.0
 [0.8.1]: https://github.com/OneMoreLint/kotachi/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/OneMoreLint/kotachi/compare/v0.7.1...v0.8.0
