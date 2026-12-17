@@ -28,7 +28,7 @@ Add the settings plugin to `settings.gradle.kts`:
 
 ```kotlin
 plugins {
-    id("io.pfaulabs.kotachi") version "0.8.0"
+    id("io.pfaulabs.kotachi") version "0.8.1"
 }
 ```
 
