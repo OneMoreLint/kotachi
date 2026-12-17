@@ -82,6 +82,7 @@ internal fun scanUnitExternalRefs(root: Path, unit: UnitModel, stringNames: Set<
 
     val identifiers = HashSet<String>(scanned.otherLangIdentifiers()) // determinism: lookup only
     val resourceFqNames = TreeSet<String>(scanned.resourceFqNames())
+    resourceFqNames += scanned.serviceProviders()
     resourceFqNames += stringNames
     resourceFqNames += unit.referencedNames.map { it.replace('$', '.') }
 
@@ -97,7 +98,6 @@ internal fun scanUnitExternalRefs(root: Path, unit: UnitModel, stringNames: Set<
 
     return ExternalRefs(
         otherLangIdentifiers = identifiers.sorted(),
-        serviceProviders = scanned.serviceProviders().toList(),
         resourceFqNames = resourceFqNames.toList(),
         graphqlTypeFields = scanned.graphqlTypeFields().mapValuesTo(TreeMap()) { (_, fields) -> fields.toList() },
         bytecodeTypes = bytecode.types().toList(),

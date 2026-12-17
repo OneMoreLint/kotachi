@@ -57,7 +57,5 @@ class GradleEngine : Engine {
         disableModels = settings.disableModels.orEmpty(),
         modelFiles = settings.modelFiles.orEmpty(),
         metaAnnotations = settings.metaAnnotations,
-        inlineModels = settings.inlineModels.orEmpty(),
-        inlineModelFlags = TreeMap(settings.inlineModelFlags.orEmpty()),
     )
 }

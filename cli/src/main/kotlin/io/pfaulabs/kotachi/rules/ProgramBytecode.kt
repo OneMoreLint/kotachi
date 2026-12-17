@@ -82,42 +82,34 @@ fun Program.isBytecodeReferenced(decl: Decl): Boolean {
         return decl.fqName in bytecodeTypes
     }
 
-    val owners = jvmOwnerFqNames(decl)
     return when (decl.kind) {
-        DeclKind.FUN -> owners.any { owner ->
+        DeclKind.FUN -> jvmOwnerFqNames(decl).any { owner ->
             val methods = bytecodeMethodsByOwner[owner] ?: return@any false
             decl.name in methods || "${decl.name}\$default" in methods
         }
 
-        DeclKind.PROPERTY -> owners.any { owner ->
-            val fields = bytecodeFieldsByOwner[owner]
-            val methods = bytecodeMethodsByOwner[owner]
-            (fields != null && decl.name in fields) ||
-                (methods != null && jvmPropertyNames(decl.name, includeSetter = true).any { it in methods })
-        }
+        DeclKind.PROPERTY -> isBytecodePropertyAccessed(decl, includeSetter = true)
 
         else -> false
     }
 }
 
-/** True when compiled sibling JVM bytecode reads [decl] (field access or getter, excluding setter-only calls). */
-fun Program.isBytecodePropertyRead(decl: Decl): Boolean {
-    if (!scannedOtherBytecode || decl.kind != DeclKind.PROPERTY) {
-        return false
-    }
+/** Java/sibling bytecode or inactive-variant sources read [decl] or its JVM getter (`getFoo`, `isFoo`). */
+internal fun Program.isJavaPropertyReferenced(decl: Decl): Boolean {
+    val bytecodeRead = scannedOtherBytecode && decl.kind == DeclKind.PROPERTY &&
+        isBytecodePropertyAccessed(decl, includeSetter = false)
+    return bytecodeRead ||
+        jvmPropertyNames(decl.name, includeSetter = false).any { it in javaIdentifiers } ||
+        decl.name in javaIdentifiers
+}
 
-    return jvmOwnerFqNames(decl).any { owner ->
+private fun Program.isBytecodePropertyAccessed(decl: Decl, includeSetter: Boolean): Boolean =
+    jvmOwnerFqNames(decl).any { owner ->
         val fields = bytecodeFieldsByOwner[owner]
         val methods = bytecodeMethodsByOwner[owner]
         (fields != null && decl.name in fields) ||
-            (methods != null && jvmPropertyNames(decl.name, includeSetter = false).any { it in methods })
+            (methods != null && jvmPropertyNames(decl.name, includeSetter).any { it in methods })
     }
-}
-
-/** Java/sibling bytecode or inactive-variant sources read [decl] or its JVM getter (`getFoo`, `isFoo`). */
-internal fun Program.isJavaPropertyReferenced(decl: Decl): Boolean = isBytecodePropertyRead(decl) ||
-    jvmPropertyNames(decl.name, includeSetter = false).any { it in javaIdentifiers } ||
-    decl.name in javaIdentifiers
 
 private fun Program.jvmOwnerFqNames(decl: Decl): List<String> {
     val parent = decl.parent?.let { decls[it] } ?: return listOf(fileFacadeName(decl))

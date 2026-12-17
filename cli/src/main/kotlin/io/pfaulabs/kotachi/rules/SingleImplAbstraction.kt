@@ -94,7 +94,6 @@ object SingleImplAbstraction : Rule {
 
         return decl.name !in program.javaIdentifiers &&
             decl.fqName !in program.resourceNames &&
-            decl.fqName !in program.serviceProviders &&
             decl.fqName !in program.bytecodeTypes
     }
 

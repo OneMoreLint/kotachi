@@ -1,6 +1,5 @@
 package io.pfaulabs.kotachi.rules
 
-import io.pfaulabs.deslop.jvm.model.MetaAnnotationMode
 import io.pfaulabs.kotachi.semantic.AnnotationFact
 import io.pfaulabs.kotachi.semantic.Decl
 import io.pfaulabs.kotachi.semantic.DeclKind
@@ -139,16 +138,7 @@ private fun matchingAttrNames(
 ): Set<String> {
     attrSpecs[annotation.fqName]?.let { return it }
     attrSpecs[annotation.simpleName]?.let { return it }
-    if (program.models.metaAnnotationMode() == MetaAnnotationMode.OFF) {
-        return emptySet()
-    }
-
-    val metas = if (program.models.metaAnnotationMode() == MetaAnnotationMode.ALL) {
-        annotation.metaAnnotations
-    } else {
-        program.projectMetaClosure(annotation.fqName)
-    }
-    for (meta in metas) {
+    for (meta in program.metaAnnotationsOf(annotation)) {
         attrSpecs[meta]?.let { return it }
     }
 

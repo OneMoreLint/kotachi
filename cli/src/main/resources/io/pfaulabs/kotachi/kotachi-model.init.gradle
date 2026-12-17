@@ -104,6 +104,22 @@ def hasAnnotationProcessors = { Project p, sourceSet ->
     processors != null && !processors.allDependencies.isEmpty()
 }
 
+def otherSourceDirsOf = { sourceSet ->
+    def dirs = new TreeSet()
+    if (sourceSet != null) {
+        ['groovy', 'scala'].each { lang ->
+            try {
+                def ext = sourceSet.extensions.findByName(lang)
+                if (ext != null && ext.hasProperty('srcDirs')) {
+                    ext.srcDirs.each { File d -> dirs << d.canonicalPath }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+    dirs.toList()
+}
+
 // A project of this build, as opposed to an included build's or an external module.
 def isBuildProject = { id -> id instanceof ProjectComponentIdentifier && id.build.buildPath == ':' }
 
@@ -302,17 +318,7 @@ def modelSpec = { Project project ->
             unit.kotlinDirs = []
             unit.javaDirs = ss.java.srcDirs.collect { it.canonicalPath }.sort(false)
             unit.resourceDirs = ss.resources.srcDirs.collect { it.canonicalPath }.sort(false)
-            def otherSourceDirs = new TreeSet()
-            ['groovy', 'scala'].each { lang ->
-                try {
-                    def ext = ss.extensions.findByName(lang)
-                    if (ext != null && ext.hasProperty('srcDirs')) {
-                        ext.srcDirs.each { File d -> otherSourceDirs << d.canonicalPath }
-                    }
-                } catch (Throwable ignored) {
-                }
-            }
-            unit.otherSourceDirs = otherSourceDirs.toList()
+            unit.otherSourceDirs = otherSourceDirsOf(ss)
             unit.friends = []
             spec.units << [
                 fixed      : unit,
@@ -403,19 +409,9 @@ def modelSpec = { Project project ->
         def kotlinDirs = sourceSets.collectMany { it.kotlin.srcDirs } as TreeSet
         def resourceDirs = sourceSets.collectMany { it.resources.srcDirs } as TreeSet
         def javaDirs = new TreeSet()
-        def otherSourceDirs = new TreeSet()
         def javaSourceSet = javaSourceSets?.findByName(compilation.name)
         if (javaSourceSet != null) {
             javaDirs.addAll(javaSourceSet.java.srcDirs)
-            ['groovy', 'scala'].each { lang ->
-                try {
-                    def ext = javaSourceSet.extensions.findByName(lang)
-                    if (ext != null && ext.hasProperty('srcDirs')) {
-                        ext.srcDirs.each { File d -> otherSourceDirs << d.canonicalPath }
-                    }
-                } catch (Throwable ignored) {
-                }
-            }
             lazy.classesDirs = javaSourceSet.output.classesDirs
         }
         if (android) {
@@ -468,7 +464,7 @@ def modelSpec = { Project project ->
             lazy.boot = project.extensions.getByName('androidComponents').sdkComponents.bootClasspath
         }
         unit.javaDirs = javaDirs.collect { it.canonicalPath }.sort(false)
-        unit.otherSourceDirs = otherSourceDirs.toList()
+        unit.otherSourceDirs = otherSourceDirsOf(javaSourceSet)
         unit.resourceDirs = resourceDirs.collect { it.canonicalPath }.sort(false)
         if (javaSourceSet != null && hasAnnotationProcessors(project, javaSourceSet)) {
             lazy.generated = javaSourceSet.output.generatedSourcesDirs

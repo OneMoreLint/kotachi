@@ -34,8 +34,6 @@ object WriteOnlyState : Rule {
         "external",
     )
 
-    private val TYPE_NAME = Regex("""[\p{L}_][\p{L}\p{N}_]*(\.[\p{L}_][\p{L}\p{N}_]*)*""")
-
     override fun check(program: Program): List<Finding> {
         val payloadTypes = collectReflectivePayloadTypes(program)
         val findings = ArrayList<Finding>()

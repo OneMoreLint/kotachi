@@ -1,7 +1,6 @@
 package io.pfaulabs.kotachi.rules
 
 import io.pfaulabs.deslop.jvm.model.LibraryModels
-import io.pfaulabs.deslop.jvm.model.MetaAnnotationMode
 import io.pfaulabs.kotachi.semantic.Decl
 import io.pfaulabs.kotachi.semantic.DeclKind
 import io.pfaulabs.kotachi.semantic.FileFacts
@@ -22,7 +21,7 @@ import java.util.TreeSet
  */
 class Program(
     val facts: ProgramFacts,
-    val models: LibraryModels = defaultLibraryModels(),
+    val models: LibraryModels,
     /** Units that modules excluded from analysis depend on: code outside the closed world may use their API. */
     val usedByExcluded: Set<String> = emptySet(),
 ) {
@@ -47,9 +46,7 @@ class Program(
     val overriders: SortedMap<String, SortedSet<String>> = TreeMap()
 
     val javaIdentifiers: SortedSet<String> = facts.externalRefs.otherLangIdentifiers.toCollection(TreeSet())
-    val serviceProviders: SortedSet<String> = facts.externalRefs.serviceProviders.toCollection(TreeSet())
-    val resourceNames: SortedSet<String> =
-        (facts.externalRefs.resourceFqNames + facts.externalRefs.serviceProviders).toCollection(TreeSet())
+    val resourceNames: SortedSet<String> = facts.externalRefs.resourceFqNames.toCollection(TreeSet())
     val graphqlTypeFields: Map<String, Set<String>> =
         facts.externalRefs.graphqlTypeFields.mapValuesTo(TreeMap()) { (_, fields) -> fields.toCollection(TreeSet()) }
     val allGraphqlFields: Set<String> = graphqlTypeFields.values.flatten().toCollection(TreeSet())
@@ -211,8 +208,4 @@ class Program(
     }
 }
 
-/** Default built-in [LibraryModels] with all packs enabled and `ALL` meta-annotation expansion. */
-fun defaultLibraryModels(): LibraryModels =
-    LibraryModels.load(null, emptySet(), emptyList(), emptyMap(), emptyMap(), MetaAnnotationMode.ALL)
-
-private val TYPE_NAME = Regex("""[\p{L}_][\p{L}\p{N}_]*(\.[\p{L}_][\p{L}\p{N}_]*)*""")
+internal val TYPE_NAME = Regex("""[\p{L}_][\p{L}\p{N}_]*(\.[\p{L}_][\p{L}\p{N}_]*)*""")

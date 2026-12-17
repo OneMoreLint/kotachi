@@ -358,7 +358,6 @@ internal fun mergeCachedUnits(
 
 private fun mergeExternalRefs(items: List<ExternalRefs>): ExternalRefs {
     val otherLangIdentifiers = TreeSet<String>()
-    val serviceProviders = TreeSet<String>()
     val resourceFqNames = TreeSet<String>()
     val graphqlTypeFields = TreeMap<String, TreeSet<String>>()
     val bytecodeTypes = TreeSet<String>()
@@ -369,7 +368,6 @@ private fun mergeExternalRefs(items: List<ExternalRefs>): ExternalRefs {
 
     for (ext in items) {
         otherLangIdentifiers += ext.otherLangIdentifiers
-        serviceProviders += ext.serviceProviders
         resourceFqNames += ext.resourceFqNames
         ext.graphqlTypeFields.forEach { (type, fields) ->
             graphqlTypeFields.getOrPut(type) { TreeSet() }.addAll(fields)
@@ -387,7 +385,6 @@ private fun mergeExternalRefs(items: List<ExternalRefs>): ExternalRefs {
 
     return ExternalRefs(
         otherLangIdentifiers = otherLangIdentifiers.toList(),
-        serviceProviders = serviceProviders.toList(),
         resourceFqNames = resourceFqNames.toList(),
         graphqlTypeFields = graphqlTypeFields.mapValuesTo(TreeMap()) { (_, v) -> v.toList() },
         bytecodeTypes = bytecodeTypes.toList(),

@@ -20,7 +20,6 @@ object InertConfigField : Rule {
         fix = "delete the setting, or read it where it should take effect",
     )
 
-    private val TYPE_NAME = Regex("""[\p{L}_][\p{L}\p{N}_]*(\.[\p{L}_][\p{L}\p{N}_]*)*""")
     private val CONFIG_NAME = Regex("""(Config|Configuration|Settings|Options|Properties|Preferences|Prefs)$""")
 
     /** Fields serializers and mappers skip on purpose. */

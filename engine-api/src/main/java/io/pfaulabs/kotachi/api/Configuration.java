@@ -17,8 +17,6 @@ import java.util.Map;
  * @param disableModels built-in library model packs to disable
  * @param modelFiles paths or globs of external TOML model files
  * @param metaAnnotations meta-annotation expansion mode ({@code all}, {@code project}, or {@code off})
- * @param inlineModels inline {@code [models.<section>]} string-list overrides
- * @param inlineModelFlags inline {@code [models.<section>]} boolean flag overrides
  */
 public record Configuration(
     String profile,
@@ -29,9 +27,7 @@ public record Configuration(
     Map<String, Boolean> rules,
     List<String> disableModels,
     List<String> modelFiles,
-    String metaAnnotations,
-    Map<String, Map<String, List<String>>> inlineModels,
-    Map<String, Boolean> inlineModelFlags
+    String metaAnnotations
 ) implements Serializable {
     private static final long serialVersionUID = 1L;
 }

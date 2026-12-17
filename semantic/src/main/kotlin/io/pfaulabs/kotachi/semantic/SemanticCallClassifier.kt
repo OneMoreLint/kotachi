@@ -41,7 +41,12 @@ internal class SemanticCallClassifier(models: SemanticModels) {
 
     fun KaSession.classifyExternalCall(symbol: KaSymbol, hasArgs: Boolean, flags: MutableSet<String>) {
         val (ownerFq, methodName, ownerClassId) = resolveOwnerAndMethod(symbol) ?: return
-        val supertypes by lazy { ownerClassId?.let { supertypeFqNames(it) }.orEmpty() }
+        var resolvedSupertypes: Set<String>? = null
+        val supertypes: () -> Set<String> = {
+            resolvedSupertypes ?: ownerClassId?.let { supertypeFqNames(it) }.orEmpty().also {
+                resolvedSupertypes = it
+            }
+        }
 
         if (!nonBlocking.matches(ownerFq, methodName, supertypes) &&
             blocking.matches(ownerFq, methodName, supertypes)
@@ -125,12 +130,12 @@ private class MethodPattern(
 private class CallSpecMatcher(private val byOwner: Map<String, MethodPattern>) {
     fun matchesDirect(ownerFq: String, methodName: String): Boolean = byOwner[ownerFq]?.matches(methodName) == true
 
-    fun matches(ownerFq: String, methodName: String, supertypes: Set<String>): Boolean {
+    fun matches(ownerFq: String, methodName: String, supertypes: () -> Set<String>): Boolean {
         if (matchesDirect(ownerFq, methodName)) {
             return true
         }
 
-        return supertypes.any { matchesDirect(it, methodName) }
+        return supertypes().any { matchesDirect(it, methodName) }
     }
 
     companion object {

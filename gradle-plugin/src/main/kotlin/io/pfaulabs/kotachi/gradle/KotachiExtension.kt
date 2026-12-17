@@ -58,12 +58,8 @@ abstract class KotachiExtension {
             disableModels.given(),
             modelsFiles.given(),
             metaAnnotations.orNull,
-            emptyMap(),
-            emptyMap(),
         )
-        val empty = Configuration(
-            null, null, null, null, null, emptyMap(), null, null, null, emptyMap(), emptyMap(),
-        )
+        val empty = Configuration(null, null, null, null, null, emptyMap(), null, null, null)
         return configuration.takeIf { it != empty }
     }
 }

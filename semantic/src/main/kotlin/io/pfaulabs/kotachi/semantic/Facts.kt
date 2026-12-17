@@ -38,9 +38,7 @@ data class ProgramFacts(
 data class ExternalRefs(
     /** Identifiers in uncompiled sibling sources (Java, Groovy, Scala) and inactive Kotlin variants/targets. */
     val otherLangIdentifiers: List<String> = emptyList(),
-    /** Service interfaces and providers from `META-INF/services/`, `spring.factories`, and `*.imports`. */
-    val serviceProviders: List<String> = emptyList(),
-    /** Fully-qualified names in resources, `plugin.yml`, Android manifests, and Kotlin string literals. */
+    /** Fully-qualified names in resources, SPI/Spring registrations, `plugin.yml`, manifests, and string literals. */
     val resourceFqNames: List<String> = emptyList(),
     /** GraphQL SDL `typeName -> fieldNames` mappings from `*.graphql` / `*.graphqls` / `*.gql`. */
     val graphqlTypeFields: Map<String, List<String>> = emptyMap(),
