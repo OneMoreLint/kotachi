@@ -254,12 +254,103 @@ class DeclarativeModelsTest {
         assertEquals(1, findings.size)
         assertTrue("com.acme.LegacyClient.fetchBlocking" in findings.single().message)
     }
+
+    @Test
+    fun `instantiated beans do not keep dead project interface overrides alive`(@TempDir root: Path) {
+        writeStubAnnotations(root, SPRING_SERVICE_STUB)
+        writeFile(
+            root,
+            "src/main/kotlin/demo/Listeners.kt",
+            """
+            package demo
+            import org.springframework.stereotype.Service
+
+            interface EventListener {
+                val order: Int
+                fun onEvent(msg: String)
+            }
+
+            @Service
+            class AuditListener : EventListener {
+                override val order: Int = 1
+                override fun onEvent(msg: String) = println(msg)
+            }
+
+            fun dispatch(listeners: List<EventListener>) = listeners.forEach { it.onEvent("hi") }
+            fun main() = dispatch(emptyList())
+            """.trimIndent(),
+        )
+
+        val program = extractTestProgram(root)
+        val dead = UnwiredCode.check(program).map { it.message }
+        assertTrue(dead.any { "EventListener.order" in it }, dead.toString())
+        assertFalse(dead.any { "onEvent" in it }, dead.toString())
+    }
+
+    @Test
+    fun `generated adapters come alive with live supertypes without rooting dead ones`(@TempDir root: Path) {
+        writeFile(
+            root,
+            "src/main/kotlin/demo/Repos.kt",
+            """
+            package demo
+
+            interface LiveRepo {
+                fun find(): String
+                fun deadQuery(): String
+            }
+
+            interface DeadCache {
+                fun get(): String
+            }
+
+            interface DeadContract { fun send(): Int }
+            class DeadContractImpl : DeadContract { override fun send(): Int = 1 }
+
+            fun use(repo: LiveRepo) = println(repo.find())
+            fun main() = println(::use)
+            """.trimIndent(),
+        )
+        writeFile(
+            root,
+            "build/generated/ksp/demo/Generated.kt",
+            """
+            package demo
+
+            class LiveRepoImpl : LiveRepo {
+                override fun find(): String = "ok"
+                override fun deadQuery(): String = "unused"
+            }
+
+            class DeadCacheImpl : DeadCache {
+                override fun get(): String = "dead"
+            }
+            """.trimIndent(),
+        )
+
+        val program = extractTestProgram(
+            root,
+            TestProjectSpec(
+                kotlinRoots = listOf("src/main/kotlin", "build/generated/ksp"),
+                generatedRoots = listOf("build/generated/ksp"),
+            ),
+        )
+        val dead = UnwiredCode.check(program).map { it.message }
+        assertTrue(dead.any { "DeadCache" in it }, dead.toString())
+        assertTrue(dead.any { "LiveRepo.deadQuery" in it }, dead.toString())
+        assertFalse(dead.any { "LiveRepo.find" in it }, dead.toString())
+
+        // DeadContract's sole implementation is dead -> SingleImplAbstraction does not duplicate unwired-code.
+        val singleImpl = SingleImplAbstraction.check(program).map { it.message }
+        assertFalse(singleImpl.any { "DeadContract" in it }, singleImpl.toString())
+    }
 }
 
 internal data class TestProjectSpec(
     val kotlinRoots: List<String> = listOf("src/main/kotlin"),
     val javaRoots: List<String> = emptyList(),
     val resourceRoots: List<String> = emptyList(),
+    val generatedRoots: List<String> = emptyList(),
     val otherClassesDirs: List<String> = emptyList(),
     val classpath: List<String> = emptyList(),
     val externalArtifacts: List<String> = emptyList(),
@@ -278,7 +369,7 @@ internal fun extractTestProgram(root: Path, spec: TestProjectSpec = TestProjectS
         kotlinRoots = spec.kotlinRoots,
         javaRoots = spec.javaRoots,
         resourceRoots = spec.resourceRoots,
-        generatedRoots = emptyList(),
+        generatedRoots = spec.generatedRoots,
         classpath = defaultTestClasspath() + spec.classpath,
         dependencies = emptyList(),
         friends = emptyList(),

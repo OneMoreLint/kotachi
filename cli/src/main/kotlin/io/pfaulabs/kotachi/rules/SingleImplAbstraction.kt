@@ -32,6 +32,7 @@ object SingleImplAbstraction : Rule {
     private class Impl(val decl: Decl?, val ref: Ref)
 
     override fun check(program: Program): List<Finding> {
+        val live = UnwiredCode.productionLive(program)
         val mockedTypes = mockFieldTypes(program)
         val findings = ArrayList<Finding>()
         for (decl in program.decls.values) {
@@ -40,6 +41,10 @@ object SingleImplAbstraction : Rule {
             }
 
             val impl = soleImplementation(program, decl) ?: continue
+            if (live.isNotEmpty() && impl.key !in live) {
+                continue
+            }
+
             if (decl.fqName in mockedTypes || isMockCalled(program, decl)) {
                 continue
             }
@@ -84,6 +89,14 @@ object SingleImplAbstraction : Rule {
         }
 
         if (decl.flags.any { it in SKIP_FLAGS } || program.isTest(decl) || program.isGenerated(decl)) {
+            return false
+        }
+
+        // An empty marker interface (no members, no supertypes) tags types for generics or reflection.
+        val emptyMarker = decl.kind == DeclKind.INTERFACE &&
+            program.children[decl.key].isNullOrEmpty() &&
+            decl.supertypes.isEmpty()
+        if (emptyMarker) {
             return false
         }
 

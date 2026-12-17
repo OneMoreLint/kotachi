@@ -6,6 +6,22 @@ All notable changes to `kotachi` are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `inert-config-field`: exclude database entity classes annotated with `[boilerplate] entity_annotations`
+  (such as `@Entity`, `@EntityJdbc`, `@Table`) from name-based `*Settings`/`*Config` heuristics.
+- `single-impl-abstraction`: skip empty marker interfaces (no members, no supertypes) and abstractions whose
+  sole implementation is already unreachable in production (`unwired-code`).
+- `unwired-code`:
+  - DI-instantiated types (`instantiated_annotations`) and generated adapters/proxies no longer keep unused
+    overrides of dead project interfaces alive; overrides stay live only when the overridden declaration is
+    live or external.
+  - Generated subtypes (e.g. KSP/APT proxies, repository implementations, mappers) now come alive with their
+    project supertypes instead of acting as unconditional roots that mask dead annotated types.
+  - Upgraded `deslop-jvm-core` to `0.1.3` with tighter Kora model classifications (`Component`/`Module` as
+    `instantiated_annotations`, `AopAnnotation`/`Cacheable`/`Retry` as `proxy_type_annotations`, and removing
+    non-root entity/serializer/`@Query` entries).
+
 ## [0.9.0] - 2026-12-17
 
 ### Added

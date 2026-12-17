@@ -130,6 +130,10 @@ object UnwiredCode : Rule {
                 }
             }
 
+            for (generatedSub in roots.generatedSubtypes[key].orEmpty()) {
+                mark(generatedSub)
+            }
+
             beanTargetsByName = enqueueAnnotationTargets(program, roots, decl, beanTargetsByName, ::mark)
             enqueueChildMembers(program, roots, decl, live, ::mark)
         }
@@ -461,10 +465,13 @@ private fun enqueueChildMembers(
     } else {
         emptySet()
     }
+    val reason = roots.reasons[decl.key]
+    val rootOverridesLive = reason != null && reason != INSTANTIATED && !program.isGenerated(decl)
     for (child in program.children[decl.key].orEmpty()) {
         val member = program.decls.getValue(child)
-        // A class the runtime instantiates (framework, service loader, Java) is used through its supertypes.
-        val frameworkUse = decl.key in roots.reasons && "override" in member.flags
+        // A class invoked through an external boundary (entry point, SPI, Java) is used through its supertypes.
+        // DI-instantiated beans and generated adapters only keep overrides of live or external supertypes alive.
+        val frameworkUse = rootOverridesLive && "override" in member.flags
         val graphqlUse = program.allGraphqlFields.isNotEmpty() &&
             matchesGraphqlField(member, program.allGraphqlFields, directGraphqlFields)
         val alongWith = child in roots.selfRegistering || child in roots.deferred ||

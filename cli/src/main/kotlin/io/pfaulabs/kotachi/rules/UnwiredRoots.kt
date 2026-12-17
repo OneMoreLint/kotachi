@@ -26,6 +26,7 @@ internal val TYPE_KINDS = setOf(
 )
 
 private const val FRAMEWORK = "framework annotation"
+internal const val INSTANTIATED = "framework-instantiated type"
 private const val DEFERRED_FRAMEWORK = "__deferred__"
 
 /** Why each root of `unwired-code` is a root, also what the evidence line cites, and what comes alive along. */
@@ -54,6 +55,13 @@ internal class Roots(val program: Program) {
         .mapTo(TreeSet()) { it.key }
 
     /**
+     * Generated subtypes keyed by each project supertype they extend or implement (e.g. Room
+     * `Database_Impl` or MapStruct `MapperImpl`): they come alive only once their supertype does,
+     * rather than keeping dead project types alive on their own.
+     */
+    val generatedSubtypes = TreeMap<String, MutableList<String>>()
+
+    /**
      * Constructor properties no runtime reads without a reference: those of plain final classes that no
      * framework, reflective serializer or data-class machinery touches. They are reported like body properties.
      */
@@ -74,6 +82,15 @@ internal class Roots(val program: Program) {
 
             if ("registers-itself" in decl.flags) {
                 selfRegistering += decl.key
+            }
+
+            if (program.isGenerated(decl) && decl.kind in TYPE_KINDS) {
+                for (raw in decl.supertypes) {
+                    val superKey = raw.substringBefore('<')
+                    if (superKey in program.decls) {
+                        generatedSubtypes.getOrPut(superKey) { ArrayList() } += decl.key
+                    }
+                }
             }
         }
 
@@ -112,13 +129,19 @@ internal class Roots(val program: Program) {
     private fun entryReason(decl: Decl): String? = when {
         "main" in decl.flags -> "main function"
         isApplicationMain(mainClassesByUnit, decl) -> "application main class"
-        program.isGenerated(decl) -> "generated code"
         program.isEffectivelyPublic(decl) -> apiReason(program, decl)
         else -> null
     }
 
     private fun frameworkReason(decl: Decl): String? = when {
-        decl.kind in TYPE_KINDS && hasTypeFrameworkRoot(decl) -> FRAMEWORK
+        decl.kind in TYPE_KINDS && hasTypeEntryRoot(decl) -> FRAMEWORK
+
+        decl.kind in TYPE_KINDS && matchesRootMatcher(
+            program,
+            decl,
+            nameOnly,
+            program.models.roots().instantiatedAnnotations(),
+        ) -> INSTANTIATED
 
         decl.kind !in TYPE_KINDS && hasMemberEntryRoot(decl) -> FRAMEWORK
 
@@ -134,9 +157,8 @@ internal class Roots(val program: Program) {
         else -> null
     }
 
-    private fun hasTypeFrameworkRoot(decl: Decl): Boolean =
+    private fun hasTypeEntryRoot(decl: Decl): Boolean =
         matchesRootMatcher(program, decl, nameOnly, program.models.roots().entryAnnotations()) ||
-            matchesRootMatcher(program, decl, nameOnly, program.models.roots().instantiatedAnnotations()) ||
             program.hasRuntimeProjectAnnotation(decl) ||
             implementsEntrySupertype(program, decl)
 

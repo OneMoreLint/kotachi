@@ -1,0 +1,13 @@
+A database entity whose class name happens to end in Settings or Config is not a configuration class.
+
+--- src/main/kotlin/jakarta/persistence/Entity.kt
+
++++
+package jakarta.persistence
+
+annotation class Entity
+--- src/main/kotlin/demo/Config.kt
+data class ServerConfig(
++++
+@jakarta.persistence.Entity
+data class ServerConfig(
