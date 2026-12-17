@@ -6,6 +6,34 @@ All notable changes to `kotachi` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Declarative JVM/Kotlin library models powered by `io.pfaulabs:deslop-jvm-core` (42 built-in `.toml` packs),
+  configurable in `kotachi.toml` (`disable_models`, `meta_annotations = "all" | "project" | "off"`,
+  `[models] files = [...]` with glob support, and inline `[models.<section>]` overrides) and in the
+  `kotachi { }` Gradle settings DSL (`disableModels`, `modelsFiles`, `metaAnnotations`).
+- Split `entry_annotations` vs `instantiated_annotations` rooting so DI-constructed beans (`@Component`,
+  `@Service`, `@Repository`, `@Singleton`, Koin `@Single`/`@Factory`) keep the type and its interface overrides
+  live while checking unused public helpers.
+- Declarative `proxy_type_annotations` support (with inheritance and meta-annotations) protecting proxied
+  abstractions (`@Transactional`, `@Async`, `@Retryable`, `@PreAuthorize`, `@Validated`) in
+  `single-impl-abstraction` and excluding them from custom-annotation hints.
+- Annotation attribute reference resolution (`member_ref_attributes` for Resilience4j `fallbackMethod`, Spring
+  `@Bean(initMethod/destroyMethod)`, JUnit `@MethodSource`, and SpEL `expr_ref_attributes` for `@bean.member`,
+  `#root.target.*`, and `T(pkg.Type).*`).
+- Actionable `= legit if:` hints in `unwired-code` and `write-only-state` naming unmodeled custom annotations
+  with the exact `[models.roots]` key to configure (excluding inert, telemetry, validation, and proxy annotations).
+- Shared `ExternalResourceScanner`, `GraphqlSchemaScanner`, and `BytecodeRefScanner` integration for
+  `META-INF/services`, `spring.factories`, `AutoConfiguration.imports`, `plugin.yml`/`paper-plugin.yml`,
+  GraphQL schemas (`*.graphqls`), and exact compiled Java/Groovy/Scala sibling bytecode references.
+
+### Changed
+
+- Removed hardcoded library/framework lists across `Program`, `UnwiredRoots`, `WriteOnlyState`,
+  `InertConfigField`, `BlockingInAsync`, `TimeInTest`, and `SingleImplAbstraction` in favor of declarative
+  `LibraryModels` and `SemanticModels` (`FACTS_FORMAT_VERSION` bumped to 15; `SemanticModels.fingerprint()`
+  folded into the per-unit cache key).
+
 ## [0.8.1] - 2026-12-17
 
 ### Changed

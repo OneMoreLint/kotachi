@@ -54,5 +54,8 @@ class GradleEngine : Engine {
         exclude = settings.exclude,
         excludePaths = settings.excludePaths.orEmpty(),
         enabled = TreeMap(settings.rules.orEmpty()),
+        disableModels = settings.disableModels.orEmpty(),
+        modelFiles = settings.modelFiles.orEmpty(),
+        metaAnnotations = settings.metaAnnotations,
     )
 }

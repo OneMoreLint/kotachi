@@ -5,7 +5,7 @@ error[unwired-code]: function `deviceName` is never used: nothing reachable from
    |            ^^^^^^^^^^
    = evidence: entry points considered: main function `main` at app/src/main/kotlin/demo/app/Main.kt:6:5; named in Java sources or another build variant `iosOnlyHelper` at shared/src/commonMain/kotlin/demo/shared/Platform.kt:11:5; platform declaration `Lock` at shared/src/jvmMain/kotlin/demo/shared/Platform.jvm.kt:11:18
    = fix: delete function `deviceName`, or wire it in from production code
-   = legit if: code kotachi cannot see calls it (reflection, a framework, another build); then add `// kotachi-ignore[unwired-code]: <who calls it>` above it
+   = legit if: code kotachi cannot see calls it (reflection, a framework, an annotation attribute via `[models.roots] member_ref_attributes` in `kotachi.toml`, or another build); then add `// kotachi-ignore[unwired-code]: <who calls it>` above it
 
 error[unwired-code]: function `farewell` is never used: nothing reachable from an entry point refers to it
  --> shared/src/commonMain/kotlin/demo/shared/Platform.kt:8:5
@@ -14,7 +14,7 @@ error[unwired-code]: function `farewell` is never used: nothing reachable from a
   |     ^^^^^^^^
    = evidence: entry points considered: main function `main` at app/src/main/kotlin/demo/app/Main.kt:6:5; named in Java sources or another build variant `iosOnlyHelper` at shared/src/commonMain/kotlin/demo/shared/Platform.kt:11:5; platform declaration `Lock` at shared/src/jvmMain/kotlin/demo/shared/Platform.jvm.kt:11:18
    = fix: delete function `farewell`, or wire it in from production code
-   = legit if: code kotachi cannot see calls it (reflection, a framework, another build); then add `// kotachi-ignore[unwired-code]: <who calls it>` above it
+   = legit if: code kotachi cannot see calls it (reflection, a framework, an annotation attribute via `[models.roots] member_ref_attributes` in `kotachi.toml`, or another build); then add `// kotachi-ignore[unwired-code]: <who calls it>` above it
 
 error[unwired-code]: function `internalTestedOnly` is only referenced from tests (1 reference)
   --> shared/src/commonMain/kotlin/demo/shared/Platform.kt:17:14

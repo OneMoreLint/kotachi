@@ -19,6 +19,7 @@ kotlin {
 }
 
 dependencies {
+    api(libs.deslop.jvm.core)
     api(libs.serialization.json)
     implementation(libs.aa.surface)
     implementation(libs.aa.standalone.surface)

@@ -5,6 +5,7 @@ kotlin = "2.5.0"
 serialization = "1.9.0"
 junit = "5.14.5"
 clikt = "5.2.1"
+deslop-jvm-core = "0.1.1"
 # detekt 2 analyzes with the Analysis API; its Kotlin must match ours (2.0.0-alpha.8 is built on 2.5.0).
 detekt = "2.0.0-alpha.8"
 plugin-publish = "2.2.1"
@@ -26,6 +27,7 @@ lombok-plugin = { module = "org.jetbrains.kotlin:kotlin-lombok-compiler-plugin",
 parcelize-plugin = { module = "org.jetbrains.kotlin:kotlin-parcelize-compiler", version.ref = "kotlin" }
 serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
 clikt = { module = "com.github.ajalt.clikt:clikt-core", version.ref = "clikt" }
+deslop-jvm-core = { module = "io.pfaulabs:deslop-jvm-core", version.ref = "deslop-jvm-core" }
 junit-bom = { module = "org.junit:junit-bom", version.ref = "junit" }
 junit-jupiter = { module = "org.junit.jupiter:junit-jupiter" }
 junit-launcher = { module = "org.junit.platform:junit-platform-launcher" }

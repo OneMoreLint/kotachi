@@ -3,6 +3,7 @@ package io.pfaulabs.kotachi.semantic
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiRecursiveElementWalkingVisitor
 import com.intellij.psi.util.PsiTreeUtil
+import io.pfaulabs.deslop.jvm.scan.ExternalResourceScanner
 import org.jetbrains.kotlin.analysis.api.KaSession
 import org.jetbrains.kotlin.analysis.api.symbols.KaCallableSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaClassSymbol
@@ -71,6 +72,7 @@ internal class ReferencePass(
     private val walker: FileWalker,
     private val frameBuilder: FrameBuilder,
     private val directives: DirectiveReader,
+    private val callClassifier: SemanticCallClassifier,
 ) {
     private val argumentFlow = ArgumentFlow(walker, frameBuilder)
     private val callArguments = CallArguments(walker)
@@ -214,11 +216,26 @@ internal class ReferencePass(
 
         val from = if (kind == RefKind.IMPORT) null else enclosingKey(element)
         val flags = referenceFlags(element, scope, viaGenerated, kind)
+        classifyIfExternalCall(symbol, kind, external, flags)
+
         val args = with(callArguments) { arguments(element, symbol, kind, target, from) }
         val frames = if (kind == RefKind.CALL) with(frameBuilder) { frames(element) } else emptyList()
         val (argOf, flowsInto) = with(argumentFlow) { flowOf(element, kind, external, scope.unit.isTest) }
         val statement = removableStatement(element, kind)
-        walker.refs += Ref(from, target, kind, walker.pos(element), flags, args, frames, argOf, flowsInto, statement)
+        walker.refs += Ref(
+            from, target, kind, walker.pos(element), flags.toList(), args, frames, argOf, flowsInto, statement,
+        )
+    }
+
+    private fun KaSession.classifyIfExternalCall(
+        symbol: KaSymbol,
+        kind: RefKind,
+        external: Boolean,
+        flags: MutableSet<String>,
+    ) {
+        if (external && kind == RefKind.CALL) {
+            with(callClassifier) { classifyExternalCall(symbol, "with-args" in flags, flags) }
+        }
     }
 
     private fun removableStatement(element: KtElement, kind: RefKind): Pos? {
@@ -234,7 +251,7 @@ internal class ReferencePass(
         scope: FileScope,
         viaGenerated: Boolean,
         kind: RefKind,
-    ): List<String> {
+    ): TreeSet<String> {
         val flags = TreeSet<String>()
         if (scope.unit.isTest) {
             flags += "test"
@@ -258,7 +275,7 @@ internal class ReferencePass(
             callFlags(element, flags)
         }
 
-        return flags.toList()
+        return flags
     }
 
     /** The non-local declaration that owns code at [element]: what keeps the code alive. */
@@ -306,8 +323,12 @@ private fun isAccessorSymbol(symbol: KaSymbol): Boolean =
 
 private fun recordStringNames(element: KtStringTemplateExpression, stringNames: MutableSet<String>) {
     val text = element.entries.joinToString("") { it.text }
-    if (!element.hasInterpolation() && DOTTED_NAME.matches(text)) {
-        stringNames += text.replace('$', '.')
+    if (!element.hasInterpolation()) {
+        if (DOTTED_NAME.matches(text)) {
+            stringNames += text.replace('$', '.')
+        } else {
+            ExternalResourceScanner.scanTextForFqNames(text, stringNames)
+        }
     }
 
     // Source code a test compiles (an annotation processor's test): what it imports.

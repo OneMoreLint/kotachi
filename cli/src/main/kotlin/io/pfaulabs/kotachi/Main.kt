@@ -166,7 +166,9 @@ fun analyze(
     System.getenv("KOTACHI_DUMP_MODEL")?.takeIf { it.isNotBlank() }?.let { file ->
         Files.writeString(Path.of(file), PRETTY.encodeToString(ProjectModel.serializer(), loaded.model) + "\n")
     }
-    val extracted = when (val result = Extractor(loaded.model, jdkOf(loaded)).extract()) {
+    val models = Config.resolveModels(Path.of(loaded.model.root), config)
+    val extractor = Extractor(loaded.model, jdkOf(loaded), semanticModels = models.semanticModels())
+    val extracted = when (val result = extractor.extract()) {
         is ExtractionResult.Ok -> {
             for (note in result.notes) err.println("note: $note")
             // For kotachi's own development: the facts every rule sees (see AGENTS.md).
@@ -198,7 +200,7 @@ fun analyze(
             return Analysis.Failed(report.toString())
         }
     }
-    val program = Program(extracted.facts, loaded.usedByExcluded.toSortedSet())
+    val program = Program(extracted.facts, models, loaded.usedByExcluded.toSortedSet())
     val excludedPaths = config.excludePaths.map { Config.compileGlob(it) }
     progress.say("running ${plural(selected.size, "rule")}")
     val raw = selected

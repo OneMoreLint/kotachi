@@ -1,5 +1,6 @@
 package io.pfaulabs.kotachi.rules
 
+import io.pfaulabs.deslop.jvm.model.LibraryModels
 import io.pfaulabs.kotachi.semantic.Decl
 import io.pfaulabs.kotachi.semantic.DeclKind
 import io.pfaulabs.kotachi.semantic.FileFacts
@@ -8,17 +9,19 @@ import io.pfaulabs.kotachi.semantic.Ref
 import io.pfaulabs.kotachi.semantic.RefKind
 import io.pfaulabs.kotachi.semantic.Suppression
 import io.pfaulabs.kotachi.semantic.UnitFacts
+import java.util.HashMap // determinism: lookup only
 import java.util.SortedMap
 import java.util.SortedSet
 import java.util.TreeMap
 import java.util.TreeSet
 
 /**
- * Whole-program index over [ProgramFacts]. Ordered maps and sets only, so every rule that
- * iterates it sees the same order on every run.
+ * Whole-program index over [ProgramFacts] and declarative [LibraryModels]. Ordered maps and sets
+ * only for iterated collections, so every rule sees the same order on every run.
  */
 class Program(
     val facts: ProgramFacts,
+    val models: LibraryModels,
     /** Units that modules excluded from analysis depend on: code outside the closed world may use their API. */
     val usedByExcluded: Set<String> = emptySet(),
 ) {
@@ -30,6 +33,9 @@ class Program(
     /** Direct members by parent key. */
     val children: SortedMap<String, SortedSet<String>> = TreeMap()
 
+    /** Project declarations indexed by FQ name (may have multiple overloads or modules). */
+    val declsByFqName: SortedMap<String, MutableList<Decl>> = TreeMap()
+
     /** References into each project declaration, in source order. */
     val incoming: SortedMap<String, MutableList<Ref>> = TreeMap()
 
@@ -39,12 +45,28 @@ class Program(
     /** Declarations that override each declaration directly. */
     val overriders: SortedMap<String, SortedSet<String>> = TreeMap()
 
-    val javaIdentifiers: SortedSet<String> = facts.javaIdentifiers.toCollection(TreeSet())
-    val resourceNames: SortedSet<String> = facts.resourceNames.toCollection(TreeSet())
+    val javaIdentifiers: SortedSet<String> = facts.externalRefs.otherLangIdentifiers.toCollection(TreeSet())
+    val resourceNames: SortedSet<String> = facts.externalRefs.resourceFqNames.toCollection(TreeSet())
+    val graphqlTypeFields: Map<String, Set<String>> =
+        facts.externalRefs.graphqlTypeFields.mapValuesTo(TreeMap()) { (_, fields) -> fields.toCollection(TreeSet()) }
+    val allGraphqlFields: Set<String> = graphqlTypeFields.values.flatten().toCollection(TreeSet())
+    val bytecodeTypes: SortedSet<String> = facts.externalRefs.bytecodeTypes.toCollection(TreeSet())
+    val bytecodeImplementorsBySuperFq: Map<String, SortedSet<String>> =
+        facts.externalRefs.bytecodeImplementorsBySuperFq
+            .mapValuesTo(TreeMap()) { (_, impls) -> impls.toCollection(TreeSet()) }
+    val scannedOtherBytecode: Boolean = facts.externalRefs.scannedOtherBytecode
+
+    internal val bytecodeMethodsByOwner = HashMap<String, MutableSet<String>>() // determinism: lookup only
+    internal val bytecodeFieldsByOwner = HashMap<String, MutableSet<String>>() // determinism: lookup only
+    internal val reflectiveUnitCache = HashMap<String, Boolean>() // determinism: lookup only
+    internal val diUnitCache = HashMap<String, Boolean>() // determinism: lookup only
+    internal val projectMetaCache = HashMap<String, Set<String>>() // determinism: lookup only
+    internal val supertypeFqCache = HashMap<String, Set<String>>() // determinism: lookup only
 
     init {
         for (decl in facts.decls) {
             decl.parent?.let { children.getOrPut(it) { TreeSet() }.add(decl.key) }
+            declsByFqName.getOrPut(decl.fqName) { ArrayList() }.add(decl)
             for (overridden in decl.overrides) {
                 overriders.getOrPut(overridden) { TreeSet() }.add(decl.key)
             }
@@ -56,6 +78,24 @@ class Program(
             }
 
             ref.from?.let { outgoing.getOrPut(it) { ArrayList() }.add(ref) }
+        }
+
+        for (method in facts.externalRefs.bytecodeMethods) {
+            val hash = method.indexOf('#')
+            if (hash > 0) {
+                val owner = method.substring(0, hash)
+                val name = method.substring(hash + 1).substringBefore('(')
+                bytecodeMethodsByOwner.getOrPut(owner) { TreeSet() }.add(name)
+            }
+        }
+
+        for (field in facts.externalRefs.bytecodeFields) {
+            val hash = field.indexOf('#')
+            if (hash > 0) {
+                val owner = field.substring(0, hash)
+                val name = field.substring(hash + 1)
+                bytecodeFieldsByOwner.getOrPut(owner) { TreeSet() }.add(name)
+            }
         }
     }
 
@@ -85,6 +125,35 @@ class Program(
         }
 
         found
+    }
+
+    /**
+     * Project-declared annotation classes that code outside annotation applications actually reads
+     * (reflection such as `Ann::class.java`, published API, resources, or sibling bytecode).
+     */
+    val runtimeProjectAnnotations: SortedSet<String> by lazy {
+        decls.values.filter { decl ->
+            decl.kind == DeclKind.ANNOTATION_CLASS &&
+                !isInertAnnotationName(decl.fqName) &&
+                (
+                    isOutsideApi(decl) ||
+                        incoming[decl.key].orEmpty().any {
+                            it.kind != RefKind.ANNOTATION && it.kind != RefKind.IMPORT
+                        } ||
+                        decl.name in javaIdentifiers ||
+                        decl.fqName in resourceNames ||
+                        decl.fqName in bytecodeTypes
+                    )
+        }.mapTo(TreeSet()) { it.fqName }
+    }
+
+    /** Project-declared annotation classes that nothing reads and that carry no framework meta-annotation. */
+    internal val inertProjectAnnotations: SortedSet<String> by lazy {
+        decls.values.filter { decl ->
+            decl.kind == DeclKind.ANNOTATION_CLASS &&
+                decl.fqName !in runtimeProjectAnnotations &&
+                !hasKnownModelAnnotation(decl)
+        }.mapTo(TreeSet()) { it.fqName }
     }
 
     fun isTest(decl: Decl): Boolean = units[decl.unit]?.isTest == true
@@ -132,23 +201,6 @@ class Program(
     fun isOutsideApi(decl: Decl): Boolean =
         (units[decl.unit]?.isLibrary == true || decl.unit in usedByExcluded) && isEffectivelyPublic(decl)
 
-    /**
-     * Annotation classes declared here that nothing can act on: their own annotations are inert
-     * (`@Retention`, `@Target`), and no code, Java or resource names them except to annotate.
-     * A framework knows only its own annotations and those meta-annotated with them.
-     */
-    internal val inertProjectAnnotations: SortedSet<String> by lazy {
-        decls.values.filter { decl ->
-            decl.kind == DeclKind.ANNOTATION_CLASS && !isOutsideApi(decl) &&
-                decl.annotations.none { isFrameworkAnnotationName(it) } &&
-                incoming[decl.key].orEmpty().all { it.kind == RefKind.ANNOTATION || it.kind == RefKind.IMPORT } &&
-                decl.name !in javaIdentifiers && decl.fqName !in resourceNames
-        }.mapTo(TreeSet()) { it.fqName }
-    }
-
-    /** Annotations other than Kotlin's and the JDK's own: a framework may call or construct the declaration. */
-    fun hasFrameworkAnnotation(decl: Decl): Boolean = decl.annotations.any { isFrameworkAnnotation(it) }
-
     /** Short display name: `Outer.member` for members, `name` at top level. */
     fun displayName(decl: Decl): String {
         val parent = decl.parent?.let { decls[it] }
@@ -156,55 +208,4 @@ class Program(
     }
 }
 
-/** [name] is not Kotlin's or the JDK's, nor declared here for no one to act on. */
-internal fun Program.isFrameworkAnnotation(name: String): Boolean =
-    isFrameworkAnnotationName(name) && name !in inertProjectAnnotations
-
-/** Handed to a call as a type or a class literal (`fromJson<Page>()`, `Page::class.java`): reflection may use it. */
-internal fun Program.handedToCallAsType(decl: Decl): Boolean = incoming[decl.key].orEmpty().any {
-    it.kind == RefKind.CALLABLE_REF || (it.kind != RefKind.CALL && it.argOf != null)
-}
-
-/** Java or inactive-variant sources name [decl] or its JVM getter (`getFoo`, `isFoo`). */
-internal fun Program.isJavaPropertyReferenced(decl: Decl): Boolean {
-    val capitalized = decl.name.replaceFirstChar { it.uppercase() }
-    return listOf(decl.name, "get$capitalized", "is$capitalized").any { it in javaIdentifiers }
-}
-
-private fun isFrameworkAnnotationName(name: String): Boolean = name in LIFECYCLE_ANNOTATIONS ||
-    (name !in INERT_ANNOTATIONS && INERT_ANNOTATION_PACKAGES.none { name.startsWith(it) })
-
-/** Annotations in otherwise inert packages that a container acts on: it calls or injects the declaration. */
-private val LIFECYCLE_ANNOTATIONS = setOf(
-    "javax.annotation.PostConstruct",
-    "javax.annotation.PreDestroy",
-    "javax.annotation.Resource",
-    "jakarta.annotation.PostConstruct",
-    "jakarta.annotation.PreDestroy",
-    "jakarta.annotation.Resource",
-)
-
-/** Annotation packages that say nothing about who calls a declaration. */
-private val INERT_ANNOTATION_PACKAGES = listOf(
-    "kotlin.",
-    "java.lang.",
-    "org.jetbrains.annotations.",
-    "javax.annotation.",
-    "jakarta.annotation.",
-    "androidx.annotation.",
-    "com.google.errorprone.annotations.",
-    "org.jspecify.",
-    "edu.umd.cs.findbugs.annotations.",
-    "com.google.common.annotations.",
-    "kotlinx.coroutines.",
-    // Compose's own annotations (`@Composable`, `@Stable`) mark how code runs, not who calls it.
-    "androidx.compose.runtime.",
-    "android.annotation.",
-)
-
-/** Individual non-framework annotations in packages that also hold framework entry points (`@Serializable`). */
-private val INERT_ANNOTATIONS = setOf(
-    "kotlinx.serialization.ExperimentalSerializationApi",
-)
-
-private val TYPE_NAME = Regex("""[\p{L}_][\p{L}\p{N}_]*(\.[\p{L}_][\p{L}\p{N}_]*)*""")
+internal val TYPE_NAME = Regex("""[\p{L}_][\p{L}\p{N}_]*(\.[\p{L}_][\p{L}\p{N}_]*)*""")

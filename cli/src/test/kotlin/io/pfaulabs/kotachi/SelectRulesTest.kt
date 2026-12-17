@@ -9,7 +9,7 @@ class SelectRulesTest {
     private val path = Path.of(".")
 
     private fun select(options: Options, config: String = "") =
-        selectRules(options, Config.parse(config.lines().filter { it.isNotBlank() }, "kotachi.toml"))
+        selectRules(options, Config.parse(config, "kotachi.toml"))
 
     @Test
     fun `every rule runs by default`() {

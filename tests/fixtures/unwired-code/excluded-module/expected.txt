@@ -5,7 +5,7 @@ error[unwired-code]: function `farewell` is never used: nothing reachable from a
   |     ^^^^^^^^
    = evidence: entry points considered: main function `main` at app/src/main/kotlin/demo/app/Main.kt:5:5; public API used by excluded modules `format` at shared/src/main/kotlin/demo/shared/Shared.kt:4:5
    = fix: delete function `farewell`, or wire it in from production code
-   = legit if: code kotachi cannot see calls it (reflection, a framework, another build); then add `// kotachi-ignore[unwired-code]: <who calls it>` above it
+   = legit if: code kotachi cannot see calls it (reflection, a framework, an annotation attribute via `[models.roots] member_ref_attributes` in `kotachi.toml`, or another build); then add `// kotachi-ignore[unwired-code]: <who calls it>` above it
 
 1 finding in 1 file
 kotachi: `kotachi fix` can fix all of them by itself

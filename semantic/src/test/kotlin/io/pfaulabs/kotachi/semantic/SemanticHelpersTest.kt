@@ -1,5 +1,6 @@
 package io.pfaulabs.kotachi.semantic
 
+import io.pfaulabs.deslop.jvm.scan.ExternalResourceScanner
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -30,7 +31,7 @@ class SemanticHelpersTest {
     }
 
     @Test
-    fun `scanJavaFileIdentifiers skips line, block and unterminated comments`() {
+    fun `scanSourceFileIdentifiers skips line, block and unterminated comments`() {
         val code = """
             int alpha = 1; // ignoredLine
             /* ignoredBlock
@@ -48,7 +49,7 @@ class SemanticHelpersTest {
     }
 
     @Test
-    fun `scanJavaFileIdentifiers respects string and char literal escapes`() {
+    fun `scanSourceFileIdentifiers respects string and char literal escapes`() {
         val code = """
             String url = "https://example.com/path";
             String block = "/* insideString */";
@@ -87,17 +88,17 @@ class SemanticHelpersTest {
     }
 
     @Test
-    fun `scanJavaFileIdentifiers handles dollar, underscore and numeric literals`() {
+    fun `scanSourceFileIdentifiers handles dollar, underscore and numeric literals`() {
         val code = "class Outer\$Inner { int _count_1 = 0xFF; int \$generated = 42; String s = \"café\"; }"
         assertEquals(
-            setOf("class", "Outer\$Inner", "int", "_count_1", "xFF", "\$generated", "String", "s", "caf"),
+            setOf("class", "Outer\$Inner", "int", "_count_1", "\$generated", "String", "s", "café"),
             scanJava(code),
         )
     }
 
     private fun scanJava(text: String): Set<String> {
         val out = linkedSetOf<String>()
-        scanJavaFileIdentifiers(text, out)
+        ExternalResourceScanner.scanSourceFileIdentifiers(text, out)
 
         return out
     }

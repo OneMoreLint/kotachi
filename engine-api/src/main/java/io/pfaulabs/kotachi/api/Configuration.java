@@ -14,6 +14,9 @@ import java.util.Map;
  * @param exclude the Gradle projects to leave out
  * @param excludePaths globs of the files whose findings are dropped
  * @param rules for a rule, whether it runs on top of the profile
+ * @param disableModels built-in library model packs to disable
+ * @param modelFiles paths or globs of external TOML model files
+ * @param metaAnnotations meta-annotation expansion mode ({@code all}, {@code project}, or {@code off})
  */
 public record Configuration(
     String profile,
@@ -21,7 +24,10 @@ public record Configuration(
     List<String> ignore,
     List<String> exclude,
     List<String> excludePaths,
-    Map<String, Boolean> rules
+    Map<String, Boolean> rules,
+    List<String> disableModels,
+    List<String> modelFiles,
+    String metaAnnotations
 ) implements Serializable {
     private static final long serialVersionUID = 1L;
 }

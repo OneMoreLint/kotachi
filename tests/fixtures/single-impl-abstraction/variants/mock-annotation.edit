@@ -1,11 +1,17 @@
 A test field annotated @MockK, @Mock or @MockBean of the interface's type is a test double.
 
+--- src/test/kotlin/io/mockk/impl/annotations/MockK.kt
+
++++
+package io.mockk.impl.annotations
+
+annotation class MockK
 --- src/test/kotlin/demo/UserTest.kt
 
 +++
 package demo
 
-annotation class MockK
+import io.mockk.impl.annotations.MockK
 
 class UserTest {
     @MockK

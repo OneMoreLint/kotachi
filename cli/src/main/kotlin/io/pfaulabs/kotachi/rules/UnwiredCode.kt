@@ -107,6 +107,7 @@ object UnwiredCode : Rule {
             }
         }
 
+        var beanTargetsByName: Map<String, Set<String>>? = null
         while (work.isNotEmpty()) {
             val key = work.removeFirst()
             val decl = program.decls.getValue(key)
@@ -129,28 +130,12 @@ object UnwiredCode : Rule {
                 }
             }
 
-            for (child in program.children[key].orEmpty()) {
-                val member = program.decls.getValue(child)
-                // A class the runtime instantiates (framework, service loader, Java) is used through its supertypes.
-                val frameworkUse = key in roots.reasons && "override" in member.flags
-                val alongWith = child in roots.selfRegistering || child in roots.deferred ||
-                    comesAliveWithParent(roots, member, live)
-                if (frameworkUse || alongWith) {
-                    mark(child)
-                }
-            }
+            beanTargetsByName = enqueueAnnotationTargets(program, roots, decl, beanTargetsByName, ::mark)
+            enqueueChildMembers(program, roots, decl, live, ::mark)
         }
 
         return live
     }
-
-    /** Members a live class needs no reference to: the runtime, the compiler or a supertype calls them. */
-    private fun comesAliveWithParent(roots: Roots, member: Decl, live: Set<String>): Boolean =
-        member.kind == DeclKind.ENUM_ENTRY ||
-            member.kind == DeclKind.COMPANION ||
-            ("ctor-property" in member.flags && member.key !in roots.plainCtorProperties) ||
-            "operator" in member.flags ||
-            member.overrides.any { it.startsWith("ext|") || it in live }
 
     // ---------------------------------------------------------------------- dead
 
@@ -295,8 +280,7 @@ object UnwiredCode : Rule {
             pos = anchor.pos,
             evidence = evidence,
             fix = fix,
-            legitIf = "code kotachi cannot see calls it (reflection, a framework, another build); " +
-                "then add `// kotachi-ignore[unwired-code]: <who calls it>` above it",
+            legitIf = deadLegitIf(program, anchor),
             autofix = if (deletable) Autofix.Delete(members.map { it.key }) else null,
         )
     }
@@ -442,4 +426,114 @@ private fun pluralNoun(noun: String): String = when {
     noun.endsWith("y") && !noun.endsWith("ey") -> noun.dropLast(1) + "ies"
     noun.endsWith("s") || noun.endsWith("sh") || noun.endsWith("ch") -> noun + "es"
     else -> noun + "s"
+}
+
+private fun enqueueAnnotationTargets(
+    program: Program,
+    roots: Roots,
+    decl: Decl,
+    beanTargetsByName: Map<String, Set<String>>?,
+    mark: (String) -> Unit,
+): Map<String, Set<String>>? {
+    if (decl.annotationUses.isEmpty()) {
+        return beanTargetsByName
+    }
+
+    AnnotationRefResolver.enqueueMemberRefs(program, decl) { targetKey ->
+        roots.reasons.putIfAbsent(targetKey, "annotation reference")
+        mark(targetKey)
+    }
+    return AnnotationRefResolver.enqueueExprRefs(program, decl, beanTargetsByName) { targetKey ->
+        roots.reasons.putIfAbsent(targetKey, "annotation expression")
+        mark(targetKey)
+    }
+}
+
+private fun enqueueChildMembers(
+    program: Program,
+    roots: Roots,
+    decl: Decl,
+    live: Set<String>,
+    mark: (String) -> Unit,
+) {
+    val directGraphqlFields = if (decl.kind in TYPE_KINDS) {
+        program.graphqlTypeFields[decl.name].orEmpty()
+    } else {
+        emptySet()
+    }
+    for (child in program.children[decl.key].orEmpty()) {
+        val member = program.decls.getValue(child)
+        // A class the runtime instantiates (framework, service loader, Java) is used through its supertypes.
+        val frameworkUse = decl.key in roots.reasons && "override" in member.flags
+        val graphqlUse = program.allGraphqlFields.isNotEmpty() &&
+            matchesGraphqlField(member, program.allGraphqlFields, directGraphqlFields)
+        val alongWith = child in roots.selfRegistering || child in roots.deferred ||
+            comesAliveWithParent(roots, member, live)
+        if (frameworkUse || graphqlUse || alongWith) {
+            mark(child)
+        }
+    }
+}
+
+private fun comesAliveWithParent(roots: Roots, member: Decl, live: Set<String>): Boolean =
+    member.kind == DeclKind.ENUM_ENTRY ||
+        member.kind == DeclKind.COMPANION ||
+        ("ctor-property" in member.flags && member.key !in roots.plainCtorProperties) ||
+        "operator" in member.flags ||
+        member.overrides.any { it.startsWith("ext|") || it in live }
+
+private fun matchesGraphqlField(
+    member: Decl,
+    allGraphqlFields: Set<String>,
+    directGraphqlFields: Set<String>,
+): Boolean {
+    if (member.visibility == "private") {
+        return false
+    }
+
+    val name = member.name
+    if (member.kind == DeclKind.PROPERTY) {
+        return name in directGraphqlFields || (member.visibility == "public" && name in allGraphqlFields)
+    }
+
+    if (member.kind != DeclKind.FUN || member.visibility != "public") {
+        return false
+    }
+
+    if (member.params.isEmpty() && member.returnType != null && member.returnType != "kotlin.Unit") {
+        return name in allGraphqlFields ||
+            matchesPrefixedProperty(name, "get", allGraphqlFields) ||
+            matchesPrefixedProperty(name, "is", allGraphqlFields)
+    }
+
+    return member.params.size == 1 && matchesPrefixedProperty(name, "set", allGraphqlFields)
+}
+
+private fun matchesPrefixedProperty(methodName: String, prefix: String, fieldNames: Set<String>): Boolean {
+    if (methodName.length <= prefix.length || !methodName.startsWith(prefix)) {
+        return false
+    }
+
+    val first = methodName[prefix.length]
+    if (!first.isUpperCase()) {
+        return false
+    }
+
+    val rest = methodName.substring(prefix.length)
+    val prop = first.lowercaseChar() + rest.substring(1)
+    return prop in fieldNames || rest in fieldNames
+}
+
+private fun deadLegitIf(program: Program, anchor: Decl): String {
+    val customAnnos = program.customAnnotations(anchor)
+    if (customAnnos.isNotEmpty()) {
+        val quoted = customAnnos.joinToString(", ") { "\"$it\"" }
+        val key = if (anchor.kind in TYPE_KINDS) "entry_annotations" else "binding_annotations"
+        return "invoked by a custom framework annotation ($quoted) — add it to `[models.roots] $key` " +
+            "in `kotachi.toml`, or add `// kotachi-ignore[unwired-code]: <who calls it>` above it"
+    }
+
+    return "code kotachi cannot see calls it (reflection, a framework, an annotation attribute via " +
+        "`[models.roots] member_ref_attributes` in `kotachi.toml`, or another build); " +
+        "then add `// kotachi-ignore[unwired-code]: <who calls it>` above it"
 }

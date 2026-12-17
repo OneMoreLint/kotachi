@@ -101,6 +101,38 @@ class KotachiPluginTest {
     }
 
     @Test
+    fun `the kotachi block propagates modelsFiles, disableModels, and metaAnnotations`() {
+        copyFixture()
+        val modelFile = build.resolve("models/custom.toml")
+        modelFile.parent.createDirectories()
+        modelFile.writeText(
+            """
+            [library]
+            name = "acme"
+
+            [roots]
+            entry_annotations = ["demo.core.CustomEntry"]
+            """.trimIndent(),
+        )
+        build.resolve("core/src/main/kotlin/demo/core/CustomEntry.kt").writeText(
+            """
+            package demo.core
+            annotation class CustomEntry
+
+            @CustomEntry
+            class CustomEntryTarget
+            """.trimIndent(),
+        )
+        val settings = build.resolve("settings.gradle.kts")
+        settings.writeText(settings.readText() + MODELS_SETTINGS_BLOCK)
+
+        val result = runner("kotachiCheck", "--only=unwired-code").buildAndFail()
+
+        assertTrue("framework annotation `CustomEntryTarget`" in result.output, result.output)
+        assertTrue("class `CustomEntryTarget` is never used" !in result.output, result.output)
+    }
+
+    @Test
     fun `the kotachi block and kotachi toml together are an error`() {
         copyFixture()
         val settings = build.resolve("settings.gradle.kts")
@@ -218,6 +250,14 @@ kotachi {
     rules {
         register("unwired-code") { enabled = true }
     }
+}
+"""
+
+        const val MODELS_SETTINGS_BLOCK = """
+kotachi {
+    disableModels = listOf("spring")
+    modelsFiles = listOf("models/*.toml")
+    metaAnnotations = "project"
 }
 """
 

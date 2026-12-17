@@ -28,6 +28,15 @@ abstract class KotachiExtension {
     /** Globs, relative to the build root, of files whose findings are dropped. */
     abstract val excludePaths: ListProperty<String>
 
+    /** Built-in library model packs to disable, e.g. `spring`, `jackson`. */
+    abstract val disableModels: ListProperty<String>
+
+    /** Paths or globs (relative to the build root) of custom TOML library model files. */
+    abstract val modelsFiles: ListProperty<String>
+
+    /** Meta-annotation expansion mode: `all` (default), `project`, or `off`. */
+    abstract val metaAnnotations: Property<String>
+
     /** Rules turned on or off on top of the profile: `rules { register("package-cycle") { enabled = true } }`. */
     abstract val rules: NamedDomainObjectContainer<KotachiRule>
 
@@ -46,8 +55,12 @@ abstract class KotachiExtension {
             exclude.given(),
             excludePaths.given(),
             enabled,
+            disableModels.given(),
+            modelsFiles.given(),
+            metaAnnotations.orNull,
         )
-        return configuration.takeIf { it != Configuration(null, null, null, null, null, emptyMap()) }
+        val empty = Configuration(null, null, null, null, null, emptyMap(), null, null, null)
+        return configuration.takeIf { it != empty }
     }
 }
 
