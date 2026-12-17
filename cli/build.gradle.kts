@@ -7,6 +7,7 @@ plugins {
 dependencies {
     implementation(projects.engineApi)
     implementation(projects.semantic)
+    implementation(libs.deslop.jvm.core)
     implementation(libs.clikt)
 }
 

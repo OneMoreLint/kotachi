@@ -5,6 +5,7 @@ import com.intellij.openapi.util.Disposer
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiNameIdentifierOwner
+import io.pfaulabs.deslop.jvm.model.SemanticModels
 import kotlinx.serialization.Serializable
 import org.jetbrains.kotlin.analysis.api.KaSession
 import org.jetbrains.kotlin.analysis.api.components.KaDiagnosticCheckerFilter
@@ -154,6 +155,7 @@ class Extractor(
     private val model: ProjectModel,
     private val jdkHome: Path,
     private val cacheDir: Path? = defaultCacheDir(),
+    private val semanticModels: SemanticModels = SemanticModels.EMPTY,
 ) {
     private val root: Path = Path.of(model.root)
     private val unitById = model.units.associateBy { it.id }
@@ -163,7 +165,7 @@ class Extractor(
         val orderedUnits = dependencyOrder()
         val cache = cacheDir?.let { UnitCache(it, root) }
         val fingerprints = if (cache != null) {
-            UnitFingerprinter(root, model, jdkHome).compute(orderedUnits)
+            UnitFingerprinter(root, model, jdkHome, semanticModels.fingerprint()).compute(orderedUnits)
         } else {
             emptyMap()
         }
@@ -209,7 +211,7 @@ class Extractor(
             val session = buildSession(disposable, orderedUnits, pluginNotes, unitNotesByUnit)
             val filesByUnit = collectFilesByUnit(session.modulesWithFiles)
             val notes = SessionNotes(unsupportedNotes, pluginNotes.distinct(), unitNotesByUnit)
-            return action(FileWalker(root, model, unitById, filesByUnit), notes)
+            return action(FileWalker(root, model, unitById, filesByUnit, semanticModels), notes)
         } finally {
             Disposer.dispose(disposable)
         }
@@ -595,6 +597,7 @@ internal class FileWalker(
     private val model: ProjectModel,
     val unitById: Map<String, UnitModel>,
     private val filesByUnit: Map<String, List<KtFile>>,
+    private val semanticModels: SemanticModels = SemanticModels.EMPTY,
 ) {
     val keyByPsi = IdentityHashMap<PsiElement, String>() // determinism: lookup only, never iterated
     val declsByFile = IdentityHashMap<KtFile, ArrayList<Pair<KtDeclaration, String>>>() // determinism: lookup only
@@ -628,7 +631,7 @@ internal class FileWalker(
             inSession(file) { with(declarationPass) { declarations(file) } }
         }
 
-        val referencePass = ReferencePass(this, FrameBuilder(this), directives)
+        val referencePass = ReferencePass(this, FrameBuilder(this), directives, SemanticCallClassifier(semanticModels))
         val stringNamesByUnit = TreeMap<String, TreeSet<String>>()
         for ((unitId, files) in dirtyEntries) {
             stringNames.clear()

@@ -3,7 +3,7 @@ error[inert-config-field]: setting `MailProperties.signature` is loaded but neve
    |
 24 |     var signature: String = ""
    |         ^^^^^^^^^
-   = evidence: `MailProperties` is a Spring `@ConfigurationProperties` class, and production code reaches it
+   = evidence: `MailProperties` is a framework-annotated configuration class, and production code reaches it
    = evidence: nothing reads `signature`, in production or tests
    = fix: delete `signature` (and its key in config files and docs), or read it where the setting should take effect
    = legit if: something kotachi cannot see reads it (reflection, a template, Java, another build); then say so with `// kotachi-ignore[inert-config-field]: <who reads it>`
@@ -13,7 +13,7 @@ error[inert-config-field]: option `Serve.verbose` is parsed but never read
    |
 14 |     private val verbose by option().flag()
    |                 ^^^^^^^
-   = evidence: `Serve` is a Clikt command, and production code reaches it
+   = evidence: `Serve` is a CLI command, and production code reaches it
    = evidence: nothing reads `verbose`, in production or tests
    = fix: delete `verbose` (and its key in config files and docs), or read it where the option should take effect
    = legit if: something kotachi cannot see reads it (reflection, a template, Java, another build); then say so with `// kotachi-ignore[inert-config-field]: <who reads it>`

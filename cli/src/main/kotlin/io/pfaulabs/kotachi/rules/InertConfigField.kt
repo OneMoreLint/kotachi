@@ -20,17 +20,7 @@ object InertConfigField : Rule {
         fix = "delete the setting, or read it where it should take effect",
     )
 
-    private const val SPRING_PROPERTIES = "org.springframework.boot.context.properties.ConfigurationProperties"
-
-    /** Kora binds an interface with one of these from configuration; its settings are its zero-argument members. */
-    private val KORA_CONFIG = setOf(
-        "ru.tinkoff.kora.config.common.annotation.ConfigSource",
-        "ru.tinkoff.kora.config.common.annotation.ConfigValueExtractor",
-        "io.koraframework.config.common.annotation.ConfigSource",
-        "io.koraframework.config.common.annotation.ConfigMapper",
-    )
     private val TYPE_NAME = Regex("""[\p{L}_][\p{L}\p{N}_]*(\.[\p{L}_][\p{L}\p{N}_]*)*""")
-    private const val CLIKT = "ext|com.github.ajalt.clikt."
     private val CONFIG_NAME = Regex("""(Config|Configuration|Settings|Options|Properties|Preferences|Prefs)$""")
 
     /** Fields serializers and mappers skip on purpose. */
@@ -40,17 +30,22 @@ object InertConfigField : Rule {
 
     override fun check(program: Program): List<Finding> {
         val live = UnwiredCode.productionLive(program)
-        val kora = koraConfigs(program)
+        val configInterfaces = annotatedConfigInterfaces(program)
         val findings = ArrayList<Finding>()
         for (owner in program.decls.values) {
             if (owner.key !in live) {
                 continue
             }
 
-            val kind = if (owner.key in kora) Kind.KORA else configKind(program, owner) ?: continue
+            val kind = if (owner.key in configInterfaces) {
+                Kind.INTERFACE
+            } else {
+                configKind(program, owner) ?: continue
+            }
+            val commandPkgPrefix = if (kind == Kind.COMMAND) commandPackagePrefix(program, owner) else null
             for (childKey in program.children[owner.key].orEmpty()) {
                 val field = program.decls.getValue(childKey)
-                if (!isSetting(program, field, kind)) {
+                if (!isSetting(program, field, kind, commandPkgPrefix)) {
                     continue
                 }
 
@@ -70,21 +65,27 @@ object InertConfigField : Rule {
     }
 
     private enum class Kind(val description: String) {
-        SPRING("a Spring `@ConfigurationProperties` class"),
-        COMMAND("a Clikt command"),
+        ANNOTATED("a framework-annotated configuration class"),
+        COMMAND("a CLI command"),
         NAMED("a configuration class (by its name)"),
-        KORA("a Kora configuration interface"),
+        INTERFACE("a framework-bound configuration interface"),
     }
 
-    /** Interfaces Kora binds from configuration, and the interfaces their settings return, transitively. */
-    private fun koraConfigs(program: Program): Set<String> {
+    /** Interfaces bound from configuration (`[config] annotations`), and nested config interfaces transitively. */
+    private fun annotatedConfigInterfaces(program: Program): Set<String> {
+        val cfgAnnotations = program.models.config().annotations()
+        if (cfgAnnotations.isEmpty()) {
+            return emptySet()
+        }
+
         val interfaces = program.decls.values.filter { it.kind == DeclKind.INTERFACE && !program.isGenerated(it) }
         val byName = interfaces.associateBy { it.fqName }
-        val found = interfaces.filter { decl -> decl.annotations.any { it in KORA_CONFIG } }.mapTo(TreeSet()) { it.key }
+        val found = interfaces.filter { decl -> program.hasMatchingAnnotation(decl, cfgAnnotations) }
+            .mapTo(TreeSet()) { it.key }
         val pending = ArrayDeque(found)
         while (pending.isNotEmpty()) {
             for (child in program.children[pending.removeFirst()].orEmpty().mapNotNull { program.decls[it] }) {
-                if (!isKoraSetting(child)) {
+                if (!isInterfaceSetting(child)) {
                     continue
                 }
 
@@ -97,7 +98,7 @@ object InertConfigField : Rule {
         return found
     }
 
-    private fun isKoraSetting(member: Decl): Boolean = "override" !in member.flags &&
+    private fun isInterfaceSetting(member: Decl): Boolean = "override" !in member.flags &&
         (
             member.kind == DeclKind.PROPERTY ||
                 (member.kind == DeclKind.FUN && member.params.isEmpty() && member.receiver == null)
@@ -112,22 +113,45 @@ object InertConfigField : Rule {
             return null
         }
 
+        val cfg = program.models.config()
         return when {
-            SPRING_PROPERTIES in owner.annotations -> Kind.SPRING
-            owner.supertypes.any { it.startsWith(CLIKT) } -> Kind.COMMAND
+            program.hasMatchingAnnotation(owner, cfg.annotations()) -> Kind.ANNOTATED
+            commandPackagePrefix(program, owner) != null -> Kind.COMMAND
             CONFIG_NAME.containsMatchIn(owner.name) && "abstract" !in owner.flags -> Kind.NAMED
             else -> null
         }
     }
 
-    private fun isSetting(program: Program, field: Decl, kind: Kind): Boolean {
+    /**
+     * Finds the library root package prefix of a CLI command supertype listed in `[roots] entry_supertypes`
+     * (such as `CliktCommand`, `SuspendingCliktCommand`, `CoreCliktCommand`).
+     */
+    private fun commandPackagePrefix(program: Program, owner: Decl): String? {
+        val entrySupers = program.models.roots().entrySupertypes()
+        if (entrySupers.isEmpty()) {
+            return null
+        }
+
+        for (supFq in program.supertypeFqNames(owner)) {
+            if (entrySupers.matches(supFq) && supFq.substringAfterLast('.').endsWith("Command")) {
+                val pkg = supFq.substringBeforeLast('.', "")
+                val parentPkg = pkg.substringBeforeLast('.', pkg)
+                if (parentPkg.isNotEmpty()) {
+                    return "ext|$parentPkg."
+                }
+            }
+        }
+
+        return null
+    }
+
+    private fun isSetting(program: Program, field: Decl, kind: Kind, commandPkgPrefix: String?): Boolean {
         if (field.annotations.any { SKIPPED_FIELD.containsMatchIn(it) } || program.isJavaPropertyReferenced(field)) {
             return false
         }
 
-        // Every zero-argument member of a Kora interface is bound, a default value or not.
-        if (kind == Kind.KORA) {
-            return isKoraSetting(field)
+        if (kind == Kind.INTERFACE) {
+            return isInterfaceSetting(field)
         }
 
         if (field.kind != DeclKind.PROPERTY || field.flags.any { it in COMPUTED_FLAGS }) {
@@ -135,7 +159,7 @@ object InertConfigField : Rule {
         }
 
         return when (kind) {
-            Kind.COMMAND -> field.delegate?.startsWith("${CLIKT}parameters.") == true
+            Kind.COMMAND -> commandPkgPrefix != null && field.delegate?.startsWith(commandPkgPrefix) == true
 
             // Stored settings only: a delegated or derived property is computed from the others.
             else -> "delegated" !in field.flags && ("ctor-property" in field.flags || "initializer" in field.flags)

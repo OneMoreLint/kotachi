@@ -11,8 +11,9 @@ import java.util.TreeMap
 
 /**
  * Coroutine code that blocks its thread: a suspend function, or a suspend lambda handed to a
- * coroutine builder, that calls a blocking JDK/library function directly or through plain
- * (non-suspend) project functions, without moving the work to a blocking-friendly dispatcher.
+ * coroutine builder, that calls a blocking JDK/library function (from declarative [LibraryModels])
+ * directly or through plain (non-suspend) project functions, without moving the work to a
+ * blocking-friendly dispatcher.
  */
 object BlockingInAsync : Rule {
     override val meta = RuleMeta(
@@ -24,100 +25,6 @@ object BlockingInAsync : Rule {
             "directly or through project functions, without withContext(Dispatchers.IO).",
         fix = "move the blocking call into withContext(Dispatchers.IO), or use the suspending equivalent",
     )
-
-    /** Blocking functions, by resolved name, with the suspending or offloaded alternative. */
-    val BLOCKING: Map<String, String> = TreeMap(
-        mapOf(
-            "java.lang.Thread.sleep" to "use `delay(...)`, which suspends instead of blocking the thread",
-            "kotlinx.coroutines.runBlocking" to
-                "call the suspending code directly; " +
-                "`runBlocking` inside a coroutine blocks the thread and can deadlock",
-            "java.lang.Thread.join" to "wrap it in `withContext(Dispatchers.IO)` or use `Job.join()`",
-            "java.lang.Process.waitFor" to "wrap it in `withContext(Dispatchers.IO)` or use `Process.onExit().await()`",
-            "java.util.concurrent.Future.get" to
-                "use `await()` from kotlinx-coroutines-jdk8, or wrap it in `withContext(Dispatchers.IO)`",
-            "java.util.concurrent.CompletableFuture.get" to "use `await()` from kotlinx-coroutines-jdk8",
-            "java.util.concurrent.CompletableFuture.join" to "use `await()` from kotlinx-coroutines-jdk8",
-            "java.util.concurrent.CountDownLatch.await" to "use a `CompletableDeferred` or `Job.join()`",
-            "java.util.concurrent.BlockingQueue.take" to "use a `Channel` and `receive()`",
-            "java.util.concurrent.BlockingQueue.put" to "use a `Channel` and `send()`",
-            "java.util.concurrent.Semaphore.acquire" to "use `kotlinx.coroutines.sync.Semaphore`",
-            "java.net.http.HttpClient.send" to
-                "use `sendAsync(...).await()`, or wrap it in `withContext(Dispatchers.IO)`",
-            "okhttp3.Call.execute" to
-                "use `enqueue` with a suspending adapter, or wrap it in `withContext(Dispatchers.IO)`",
-            "java.sql.DriverManager.getConnection" to "wrap the JDBC work in `withContext(Dispatchers.IO)`",
-            "javax.sql.DataSource.getConnection" to "wrap the JDBC work in `withContext(Dispatchers.IO)`",
-            "java.sql.Statement.execute" to "wrap the JDBC work in `withContext(Dispatchers.IO)`",
-            "java.sql.Statement.executeQuery" to "wrap the JDBC work in `withContext(Dispatchers.IO)`",
-            "java.sql.Statement.executeUpdate" to "wrap the JDBC work in `withContext(Dispatchers.IO)`",
-            "java.sql.PreparedStatement.execute" to "wrap the JDBC work in `withContext(Dispatchers.IO)`",
-            "java.sql.PreparedStatement.executeQuery" to "wrap the JDBC work in `withContext(Dispatchers.IO)`",
-            "java.sql.PreparedStatement.executeUpdate" to "wrap the JDBC work in `withContext(Dispatchers.IO)`",
-            "java.net.URL.openStream" to "wrap it in `withContext(Dispatchers.IO)` or use a suspending HTTP client",
-            "java.net.URLConnection.getInputStream" to
-                "wrap it in `withContext(Dispatchers.IO)` or use a suspending HTTP client",
-            "kotlin.io.readText" to "wrap file and URL reads in `withContext(Dispatchers.IO)`",
-            "kotlin.io.readBytes" to "wrap file and URL reads in `withContext(Dispatchers.IO)`",
-            "kotlin.io.readLines" to "wrap file reads in `withContext(Dispatchers.IO)`",
-            "kotlin.io.writeText" to "wrap file writes in `withContext(Dispatchers.IO)`",
-            "kotlin.io.writeBytes" to "wrap file writes in `withContext(Dispatchers.IO)`",
-            "kotlin.io.appendText" to "wrap file writes in `withContext(Dispatchers.IO)`",
-            "kotlin.io.forEachLine" to "wrap file reads in `withContext(Dispatchers.IO)`",
-            "kotlin.io.useLines" to "wrap file reads in `withContext(Dispatchers.IO)`",
-            "kotlin.io.copyTo" to "wrap file copies in `withContext(Dispatchers.IO)`",
-            "kotlin.io.path.readText" to "wrap file reads in `withContext(Dispatchers.IO)`",
-            "kotlin.io.path.readBytes" to "wrap file reads in `withContext(Dispatchers.IO)`",
-            "kotlin.io.path.readLines" to "wrap file reads in `withContext(Dispatchers.IO)`",
-            "kotlin.io.path.writeText" to "wrap file writes in `withContext(Dispatchers.IO)`",
-            "kotlin.io.path.writeBytes" to "wrap file writes in `withContext(Dispatchers.IO)`",
-            "kotlin.io.path.appendText" to "wrap file writes in `withContext(Dispatchers.IO)`",
-            "kotlin.io.path.copyTo" to "wrap file copies in `withContext(Dispatchers.IO)`",
-            "java.nio.file.Files.readAllBytes" to "wrap file reads in `withContext(Dispatchers.IO)`",
-            "java.nio.file.Files.readAllLines" to "wrap file reads in `withContext(Dispatchers.IO)`",
-            "java.nio.file.Files.readString" to "wrap file reads in `withContext(Dispatchers.IO)`",
-            "java.nio.file.Files.write" to "wrap file writes in `withContext(Dispatchers.IO)`",
-            "java.nio.file.Files.writeString" to "wrap file writes in `withContext(Dispatchers.IO)`",
-            "java.nio.file.Files.copy" to "wrap file copies in `withContext(Dispatchers.IO)`",
-            "java.nio.file.Files.move" to "wrap file moves in `withContext(Dispatchers.IO)`",
-            "java.nio.file.Files.walk" to "wrap directory walks in `withContext(Dispatchers.IO)`",
-            "java.nio.file.Files.lines" to "wrap file reads in `withContext(Dispatchers.IO)`",
-            "java.io.FileInputStream.read" to "wrap file reads in `withContext(Dispatchers.IO)`",
-            "java.io.FileOutputStream.write" to "wrap file writes in `withContext(Dispatchers.IO)`",
-            "java.io.BufferedReader.readLine" to "wrap the reads in `withContext(Dispatchers.IO)`",
-            "org.bukkit.configuration.file.YamlConfiguration.loadConfiguration" to
-                "wrap config file reads in `withContext(Dispatchers.IO)`",
-            "org.bukkit.configuration.file.FileConfiguration.load" to
-                "wrap config file reads in `withContext(Dispatchers.IO)`",
-            "org.bukkit.configuration.file.FileConfiguration.save" to
-                "wrap config file writes in `withContext(Dispatchers.IO)`",
-        ),
-    )
-
-    /** Functions that run their lambda on another dispatcher when given one. */
-    private val DISPATCHING = setOf(
-        "ext|kotlinx.coroutines.withContext",
-        "ext|kotlinx.coroutines.runInterruptible",
-        "ext|kotlinx.coroutines.launch",
-        "ext|kotlinx.coroutines.async",
-        "ext|kotlinx.coroutines.invoke",
-    )
-
-    /**
-     * Where a dispatcher meant for blocking work comes from ([Frame.dispatcher]). `Dispatchers.Default` is not
-     * one: it has a thread per core, for CPU work. A dispatcher passed in is the caller's choice.
-     */
-    private val BLOCKING_POOLS = setOf(
-        "ext|kotlinx.coroutines.Dispatchers.IO",
-        "ext|kotlinx.coroutines.IO",
-        "ext|kotlinx.coroutines.asCoroutineDispatcher",
-        "ext|kotlinx.coroutines.newFixedThreadPoolContext",
-        "ext|kotlinx.coroutines.newSingleThreadContext",
-        INJECTED_DISPATCHER,
-    )
-
-    /** Coroutine builders whose body is not a coroutine-thread context to protect. */
-    private val BRIDGES = setOf("ext|kotlinx.coroutines.runBlocking", "ext|kotlinx.coroutines.test.runTest")
 
     private const val MAX_DEPTH = 4
     private const val SHOWN_CALLS = 5
@@ -133,7 +40,7 @@ object BlockingInAsync : Rule {
         /** Moved to a dispatcher meant for blocking work. */
         data object Offloaded : Context
 
-        /** Not coroutine code: a thread, a callback, an object, or the body of `runBlocking`. */
+        /** Not coroutine code: a thread, a callback, an object, or the body of `runBlocking`/`runTest`. */
         data object Elsewhere : Context
     }
 
@@ -199,6 +106,10 @@ object BlockingInAsync : Rule {
     private class Hit(val chain: List<Ref>, val blocking: Ref)
 
     private class CallGraph(val program: Program) {
+        private val sem = program.models.semanticModels()
+        private val schedulerMethods = sem.blockingSchedulerMethods()
+        private val blockingSchedulers = sem.blockingSchedulerTokens()
+
         fun context(ref: Ref): Context {
             for (frame in ref.frames) {
                 when {
@@ -209,9 +120,9 @@ object BlockingInAsync : Rule {
 
                     frame.inline -> continue
 
-                    frame.callee in BRIDGES -> return Context.Elsewhere
+                    isBlockingBridge(frame.callee) -> return Context.Elsewhere
 
-                    frame.callee in DISPATCHING && frame.dispatcher in BLOCKING_POOLS -> return Context.Offloaded
+                    isBlockingScheduler(frame.dispatcher) -> return Context.Offloaded
 
                     offloadedByChain(frame) -> return Context.Offloaded
 
@@ -225,8 +136,36 @@ object BlockingInAsync : Rule {
             return Context.Body
         }
 
-        private fun offloadedByChain(frame: Frame): Boolean = "ext|kotlinx.coroutines.flow.flowOn" in frame.chained &&
-            frame.chained.any { it.startsWith("arg:") && it.removePrefix("arg:") in BLOCKING_POOLS }
+        private fun isBlockingBridge(callee: String?): Boolean {
+            if (callee == null) {
+                return false
+            }
+
+            val simple = simpleName(callee)
+            return simple == "runBlocking" || simple == "runTest"
+        }
+
+        private fun isBlockingScheduler(dispatcher: String?): Boolean {
+            if (dispatcher == null) {
+                return false
+            }
+
+            if (dispatcher == INJECTED_DISPATCHER) {
+                return true
+            }
+
+            val fq = dispatcher.removePrefix("ext|")
+            return blockingSchedulers.any { token -> fq == token || fq.endsWith(".$token") }
+        }
+
+        private fun offloadedByChain(frame: Frame): Boolean {
+            val hasSchedulerSwitch = frame.chained.any { entry ->
+                !entry.startsWith("arg:") && simpleName(entry) in schedulerMethods
+            }
+            return hasSchedulerSwitch && frame.chained.any { entry ->
+                entry.startsWith("arg:") && isBlockingScheduler(entry.removePrefix("arg:"))
+            }
+        }
 
         /** A suspend function whose every production caller already moved to a blocking dispatcher. */
         fun alwaysOffloadedByCallers(key: String): Boolean {
@@ -264,7 +203,7 @@ object BlockingInAsync : Rule {
 
                     val target = ref.to
                     if (target.startsWith("ext|")) {
-                        if (target.removePrefix("ext|") in BLOCKING) {
+                        if ("blocking" in ref.flags) {
                             hits += Hit(chain, ref)
                         }
 
@@ -291,6 +230,16 @@ object BlockingInAsync : Rule {
 
             return hits.distinctBy { it.blocking.pos }
         }
+    }
+
+    private fun fixAdvice(blockingFq: String): String = when (blockingFq.substringAfterLast('.')) {
+        "sleep" -> "use `delay(...)`, which suspends instead of blocking the thread"
+
+        "runBlocking" ->
+            "call the suspending code directly; " +
+                "`runBlocking` inside a coroutine blocks the thread and can deadlock"
+
+        else -> "wrap the blocking call in `withContext(Dispatchers.IO)`, or use a non-blocking equivalent"
     }
 
     private fun finding(
@@ -338,7 +287,7 @@ object BlockingInAsync : Rule {
         }
 
         evidence += "no `withContext(Dispatchers.IO)`, `runInterruptible` or `flowOn` around these calls"
-        val advice = BLOCKING[blockingNames.first()] ?: meta.fix
+        val advice = fixAdvice(blockingNames.first())
         return Finding(
             rule = meta,
             key = key,

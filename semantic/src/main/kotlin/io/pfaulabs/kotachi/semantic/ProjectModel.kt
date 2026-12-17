@@ -64,4 +64,10 @@ data class UnitModel(
      * `expect` and `actual` meet as they do in the build.
      */
     val commonRoots: List<List<String>> = emptyList(),
+    /** Resolved external Maven dependency coordinates (`group:artifact:version`) on the compile classpath. */
+    val externalArtifacts: List<String> = emptyList(),
+    /** Sibling JVM-language source roots (Groovy, Scala) in the same source set. */
+    val otherSourceDirs: List<String> = emptyList(),
+    /** Compiled sibling JVM bytecode directories (Java, Groovy, Scala) for [BytecodeRefScanner]. */
+    val otherClassesDirs: List<String> = emptyList(),
 )

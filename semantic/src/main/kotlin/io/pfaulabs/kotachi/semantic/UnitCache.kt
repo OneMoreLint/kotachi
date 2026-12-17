@@ -30,8 +30,7 @@ internal data class CachedUnit(
     val refs: List<Ref>,
     val suppressions: List<Suppression>,
     val stubs: List<Stub>,
-    val javaIdentifiers: List<String>,
-    val resourceNames: List<String>,
+    val externalRefs: ExternalRefs = ExternalRefs(),
     val warnings: List<NullWarning>,
     val neutralErrors: Int,
     val notes: List<String> = emptyList(),
@@ -101,7 +100,12 @@ internal class UnitCache(cacheRoot: Path, repoRoot: Path) {
 }
 
 /** Computes transitive SHA-256 fingerprints over every input that affects a unit's extracted facts. */
-internal class UnitFingerprinter(root: Path, private val model: ProjectModel, private val jdkHome: Path) {
+internal class UnitFingerprinter(
+    root: Path,
+    private val model: ProjectModel,
+    private val jdkHome: Path,
+    private val semanticModelsFingerprint: String = "",
+) {
     private val normalizedRoot: Path = root.normalize()
     private val classpathHashes = TreeMap<String, String>()
 
@@ -137,6 +141,7 @@ internal class UnitFingerprinter(root: Path, private val model: ProjectModel, pr
         hasher.field("projectKotlin", model.kotlinVersion.orEmpty())
         hasher.field("root", model.root)
         hasher.field("jdk", jdkIdentity())
+        hasher.field("semanticModels", semanticModelsFingerprint)
         hasher.list("plugins", model.units.flatMap { it.compilerPlugins }.toSortedSet().toList())
         hasher.list("pluginOptions", model.units.flatMap { it.compilerPluginOptions }.distinct())
         return hasher.hex()
@@ -180,7 +185,11 @@ internal class UnitFingerprinter(root: Path, private val model: ProjectModel, pr
         val sourceDirs = unit.kotlinRoots + unit.javaRoots + unit.generatedRoots + unit.commonRoots.flatten()
         hashMatchingFiles(hasher, "sources", sourceDirs) { it.extension == "kt" || it.extension == "java" }
         hashMatchingFiles(hasher, "inactive", unit.inactiveRoots) { it.extension == "kt" || it.extension == "java" }
+        hashMatchingFiles(hasher, "otherSources", unit.otherSourceDirs) { true }
         hashMatchingFiles(hasher, "resources", unit.resourceRoots) { isScannedResource(it) }
+        for (dir in unit.otherClassesDirs.toSortedSet()) {
+            hasher.field("otherClasses", classpathEntryHash(normalizedRoot.resolve(dir).normalize().toString()))
+        }
 
         val classpath = unit.classpath.toSortedSet()
         hasher.field("classpath.count", classpath.size.toString())
@@ -214,6 +223,9 @@ internal class UnitFingerprinter(root: Path, private val model: ProjectModel, pr
         hasher.list("commonRoots", unit.commonRoots.map { it.joinToString("\u0000") })
         hasher.list("dependencies", unit.dependencies)
         hasher.list("friends", unit.friends)
+        hasher.list("externalArtifacts", unit.externalArtifacts)
+        hasher.list("otherSourceDirs", unit.otherSourceDirs)
+        hasher.list("otherClassesDirs", unit.otherClassesDirs)
     }
 
     private fun hashMatchingFiles(hasher: Hasher, tag: String, roots: Collection<String>, include: (Path) -> Boolean) {
@@ -304,8 +316,7 @@ internal fun mergeCachedUnits(
     val refs = TreeSet<Ref>()
     val suppressions = TreeMap<String, Suppression>()
     val stubs = TreeMap<String, Stub>()
-    val javaIdentifiers = TreeSet<String>()
-    val resourceNames = TreeSet<String>()
+    val unitRefs = ArrayList<ExternalRefs>()
     val warnings = ArrayList<NullWarning>()
     val notes = ArrayList<String>()
     notes += unsupportedNotes
@@ -319,8 +330,7 @@ internal fun mergeCachedUnits(
         refs += cached.refs
         cached.suppressions.forEach { suppressions[it.id] = it }
         cached.stubs.forEach { stubs[it.decl] = it }
-        javaIdentifiers += cached.javaIdentifiers
-        resourceNames += cached.resourceNames
+        unitRefs += cached.externalRefs
         warnings += cached.warnings
         notes += cached.notes
         neutralErrors += cached.neutralErrors
@@ -339,12 +349,53 @@ internal fun mergeCachedUnits(
         decls = decls.values.toList(),
         refs = refs.toList(),
         suppressions = suppressions.values.toList(),
-        javaIdentifiers = javaIdentifiers.toList(),
-        resourceNames = resourceNames.toList(),
+        externalRefs = mergeExternalRefs(unitRefs),
         stubs = stubs.values.toList(),
     )
 
     return ExtractionResult.Ok(facts, notes.distinct(), warnings)
+}
+
+private fun mergeExternalRefs(items: List<ExternalRefs>): ExternalRefs {
+    val otherLangIdentifiers = TreeSet<String>()
+    val serviceProviders = TreeSet<String>()
+    val resourceFqNames = TreeSet<String>()
+    val graphqlTypeFields = TreeMap<String, TreeSet<String>>()
+    val bytecodeTypes = TreeSet<String>()
+    val bytecodeMethods = TreeSet<String>()
+    val bytecodeFields = TreeSet<String>()
+    val bytecodeImpls = TreeMap<String, TreeSet<String>>()
+    var scannedOtherBytecode = false
+
+    for (ext in items) {
+        otherLangIdentifiers += ext.otherLangIdentifiers
+        serviceProviders += ext.serviceProviders
+        resourceFqNames += ext.resourceFqNames
+        ext.graphqlTypeFields.forEach { (type, fields) ->
+            graphqlTypeFields.getOrPut(type) { TreeSet() }.addAll(fields)
+        }
+        bytecodeTypes += ext.bytecodeTypes
+        bytecodeMethods += ext.bytecodeMethods
+        bytecodeFields += ext.bytecodeFields
+        ext.bytecodeImplementorsBySuperFq.forEach { (sup, impls) ->
+            bytecodeImpls.getOrPut(sup) { TreeSet() }.addAll(impls)
+        }
+        if (ext.scannedOtherBytecode) {
+            scannedOtherBytecode = true
+        }
+    }
+
+    return ExternalRefs(
+        otherLangIdentifiers = otherLangIdentifiers.toList(),
+        serviceProviders = serviceProviders.toList(),
+        resourceFqNames = resourceFqNames.toList(),
+        graphqlTypeFields = graphqlTypeFields.mapValuesTo(TreeMap()) { (_, v) -> v.toList() },
+        bytecodeTypes = bytecodeTypes.toList(),
+        bytecodeMethods = bytecodeMethods.toList(),
+        bytecodeFields = bytecodeFields.toList(),
+        bytecodeImplementorsBySuperFq = bytecodeImpls.mapValuesTo(TreeMap()) { (_, v) -> v.toList() },
+        scannedOtherBytecode = scannedOtherBytecode,
+    )
 }
 
 internal fun buildDirtyUnits(
@@ -373,8 +424,7 @@ internal fun buildDirtyUnits(
             refs = refsByUnitId[unitId].orEmpty(),
             suppressions = suppressionsByUnitId[unitId].orEmpty(),
             stubs = stubsByUnitId[unitId].orEmpty(),
-            javaIdentifiers = scanUnitJavaIdentifiers(walker.root, unit),
-            resourceNames = scanUnitResourceNames(walker.root, unit, stringNamesByUnit[unitId].orEmpty()),
+            externalRefs = scanUnitExternalRefs(walker.root, unit, stringNamesByUnit[unitId].orEmpty()),
             warnings = diagnostics.warningsByUnit[unitId].orEmpty(),
             neutralErrors = diagnostics.neutralByUnit[unitId] ?: 0,
             notes = sessionNotes.byUnit[unitId].orEmpty(),
@@ -393,6 +443,7 @@ private fun unitFactsOf(model: ProjectModel): List<UnitFacts> = model.units.sort
         unit.isLibrary,
         unit.mainClasses.sorted(),
         libraries.sorted(),
+        unit.externalArtifacts.sorted(),
     )
 }
 

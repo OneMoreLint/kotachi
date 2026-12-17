@@ -12,11 +12,9 @@ import org.jetbrains.kotlin.analysis.api.symbols.KaClassLikeSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaClassSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaDeclarationSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaFunctionSymbol
-import org.jetbrains.kotlin.analysis.api.symbols.KaPropertySymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaValueParameterSymbol
 import org.jetbrains.kotlin.kdoc.psi.api.KDoc
 import org.jetbrains.kotlin.lexer.KtTokens
-import org.jetbrains.kotlin.name.ClassId
 import org.jetbrains.kotlin.psi.KtAnnotationEntry
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtCallableDeclaration
@@ -45,17 +43,9 @@ import org.jetbrains.kotlin.psi.psiUtil.getStrictParentOfType
 import org.jetbrains.kotlin.psi.psiUtil.isExpectDeclaration
 import java.util.TreeSet
 
-/** Meta-annotations of annotations that only say who may use a declaration. */
-private val USE_MARKERS = setOf("kotlin.RequiresOptIn", "kotlin.DslMarker")
-
-/** An opt-in or DSL marker: an annotation that restricts who may use a declaration. */
-private fun KaSession.isUseMarker(annotation: ClassId): Boolean {
-    val marks = findClass(annotation)?.annotations ?: return false
-    return marks.any { it.classId?.asFqNameString() in USE_MARKERS }
-}
-
 /** First pass over every Kotlin file: records file facts, suppressions, directives and declarations. */
 internal class DeclarationPass(private val walker: FileWalker, private val directives: DirectiveReader) {
+    private val annotationExtractor = AnnotationExtractor()
     fun KaSession.declarations(file: KtFile) {
         val unitId = walker.unitOfFile.getValue(file)
         val unit = walker.unitById.getValue(unitId)
@@ -129,7 +119,7 @@ internal class DeclarationPass(private val walker: FileWalker, private val direc
             visibility = symbol.visibility.name.lowercase(),
             modality = symbol.modality.name.lowercase(),
             flags = flags(element, symbol),
-            annotations = annotations(element, symbol),
+            annotationUses = with(annotationExtractor) { extractDeclAnnotations(element, symbol) },
             params = valueParamsOf(soleConstructor(element) ?: symbol),
             receiver = receiverOf(element, symbol),
             returnType = (symbol as? KaCallableSymbol)?.returnType?.let { with(walker) { render(it) } },
@@ -194,27 +184,9 @@ internal class DeclarationPass(private val walker: FileWalker, private val direc
                 pos = walker.pos(psi),
                 typePos = psi.typeReference?.let { walker.pos(it) },
                 defaultPos = psi.defaultValue?.let { walker.pos(it) },
+                annotationUses = with(annotationExtractor) { extractParamAnnotations(parameter) },
             )
         }
-
-    /**
-     * Annotations of the declaration, of a property's backing field (`@Transient`, `@field:Inject`) and of a
-     * constructor property's parameter (`@param:Json`). Opt-in markers (`@ExperimentalMaterial3Api`) and DSL
-     * markers are left out: they restrict who may use a declaration, and nothing reads them at run time.
-     */
-    private fun KaSession.annotations(element: KtDeclaration, symbol: KaDeclarationSymbol): List<String> {
-        val owners = listOfNotNull(
-            symbol,
-            (symbol as? KaPropertySymbol)?.backingFieldSymbol,
-            (element as? KtParameter)?.symbol,
-        )
-
-        return owners.flatMap { owner -> owner.annotations.mapNotNull { it.classId } }
-            .filterNot { isUseMarker(it) }
-            .map { it.asFqNameString() }
-            .sorted()
-            .distinct()
-    }
 
     /**
      * `<unit>|<kind>|<fq name><signature>`, unique within the program and the same for the

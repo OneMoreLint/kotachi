@@ -16,6 +16,7 @@
 // Android modules a module depends on) are left to kotachi, which reads every project's model.
 import groovy.json.JsonOutput
 import org.gradle.api.IsolatedAction
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 import org.gradle.api.artifacts.component.ProjectComponentIdentifier
 import org.gradle.api.artifacts.result.ResolvedDependencyResult
 
@@ -138,6 +139,7 @@ def classpathSpec = { Project project, configuration, javaSourceSet, String ownS
 def resolveClasspath = { Map spec ->
     def classpath = spec.external.files.collect { it.canonicalPath }
     def dependencies = new TreeSet()
+    def externalArtifacts = new TreeSet()
     def projectVariants = []
     def seen = new HashSet() // determinism: lookup only
     def pending = [spec.graph.get()]
@@ -155,6 +157,8 @@ def resolveClasspath = { Map spec ->
                 def fixtures = v.capabilities.any { c -> c.name.endsWith('-test-fixtures') }
                 dependencies << (id.projectPath + '/' + (fixtures ? 'testFixtures' : 'main'))
             }
+        } else if (id instanceof ModuleComponentIdentifier) {
+            externalArtifacts << "${id.group}:${id.module}:${id.version}".toString()
         }
         component.dependencies.each { if (it instanceof ResolvedDependencyResult) pending << it.selected }
     }
@@ -176,7 +180,7 @@ def resolveClasspath = { Map spec ->
             }
         }
     }
-    [classpath, direct, dependencies.sort(false), projectVariants]
+    [classpath, direct, dependencies.sort(false), projectVariants, externalArtifacts.toList()]
 }
 
 // The one Android variant kotachi analyzes: the first debug variant by name (`debug`, `demoDebug`).
@@ -298,13 +302,25 @@ def modelSpec = { Project project ->
             unit.kotlinDirs = []
             unit.javaDirs = ss.java.srcDirs.collect { it.canonicalPath }.sort(false)
             unit.resourceDirs = ss.resources.srcDirs.collect { it.canonicalPath }.sort(false)
+            def otherSourceDirs = new TreeSet()
+            ['groovy', 'scala'].each { lang ->
+                try {
+                    def ext = ss.extensions.findByName(lang)
+                    if (ext != null && ext.hasProperty('srcDirs')) {
+                        ext.srcDirs.each { File d -> otherSourceDirs << d.canonicalPath }
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            unit.otherSourceDirs = otherSourceDirs.toList()
             unit.friends = []
             spec.units << [
-                fixed    : unit,
-                javaOnly : true,
+                fixed      : unit,
+                javaOnly   : true,
+                classesDirs: ss.output.classesDirs,
                 // Annotation processor output: generated, under the build directory.
-                generated: hasAnnotationProcessors(project, ss) ? ss.output.generatedSourcesDirs : null,
-                classpath: classpathSpec(project, project.configurations.getByName(ss.compileClasspathConfigurationName), ss, ss.name, false),
+                generated  : hasAnnotationProcessors(project, ss) ? ss.output.generatedSourcesDirs : null,
+                classpath  : classpathSpec(project, project.configurations.getByName(ss.compileClasspathConfigurationName), ss, ss.name, false),
             ]
         }
     }
@@ -327,11 +343,30 @@ def modelSpec = { Project project ->
     } catch (Throwable ignored) {
     }
     def appliedCompilerPlugins = compilerPluginOf.findAll { id, plugin -> project.pluginManager.hasPlugin(id) }.collect { id, plugin -> plugin }
-    def mainClasses = []
-    def application = project.extensions.findByName('application')
-    if (application != null && application.mainClass.orNull != null) {
-        mainClasses << application.mainClass.get()
+    def mainClasses = new TreeSet()
+    try {
+        def application = project.extensions.findByName('application')
+        if (application != null && application.mainClass.orNull != null) {
+            mainClasses << application.mainClass.get()
+        }
+    } catch (Throwable ignored) {
     }
+    try {
+        def springBoot = project.extensions.findByName('springBoot')
+        if (springBoot != null && springBoot.mainClass.orNull != null) {
+            mainClasses << springBoot.mainClass.get()
+        }
+    } catch (Throwable ignored) {
+    }
+    try {
+        def jarTask = project.tasks.findByName('jar')
+        def mc = jarTask?.manifest?.attributes?.get('Main-Class')
+        if (mc != null && !mc.toString().isBlank()) {
+            mainClasses << mc.toString()
+        }
+    } catch (Throwable ignored) {
+    }
+    mainClasses = mainClasses.toList()
     def javaSourceSets = project.extensions.findByName('sourceSets')
     def variant = android ? androidVariant(project) : null
     def androidExtension = android ? project.extensions.getByName('android') : null
@@ -368,9 +403,20 @@ def modelSpec = { Project project ->
         def kotlinDirs = sourceSets.collectMany { it.kotlin.srcDirs } as TreeSet
         def resourceDirs = sourceSets.collectMany { it.resources.srcDirs } as TreeSet
         def javaDirs = new TreeSet()
+        def otherSourceDirs = new TreeSet()
         def javaSourceSet = javaSourceSets?.findByName(compilation.name)
         if (javaSourceSet != null) {
             javaDirs.addAll(javaSourceSet.java.srcDirs)
+            ['groovy', 'scala'].each { lang ->
+                try {
+                    def ext = javaSourceSet.extensions.findByName(lang)
+                    if (ext != null && ext.hasProperty('srcDirs')) {
+                        ext.srcDirs.each { File d -> otherSourceDirs << d.canonicalPath }
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            lazy.classesDirs = javaSourceSet.output.classesDirs
         }
         if (android) {
             // Android source sets of this kind (main and flavors, test, androidTest): their
@@ -422,6 +468,7 @@ def modelSpec = { Project project ->
             lazy.boot = project.extensions.getByName('androidComponents').sdkComponents.bootClasspath
         }
         unit.javaDirs = javaDirs.collect { it.canonicalPath }.sort(false)
+        unit.otherSourceDirs = otherSourceDirs.toList()
         unit.resourceDirs = resourceDirs.collect { it.canonicalPath }.sort(false)
         if (javaSourceSet != null && hasAnnotationProcessors(project, javaSourceSet)) {
             lazy.generated = javaSourceSet.output.generatedSourcesDirs
@@ -503,11 +550,25 @@ def writeModel = { Map spec, File out ->
     }
     model.units = spec.units.collect { lazy ->
         def unit = new TreeMap(lazy.fixed)
-        def (classpath, direct, dependencies, projectVariants) = resolveClasspath(lazy.classpath)
+        def (classpath, direct, dependencies, projectVariants, externalArtifacts) = resolveClasspath(lazy.classpath)
         unit.classpath = classpath
         unit.directClasspath = direct
         unit.dependencies = dependencies
         unit.projectVariants = projectVariants
+        unit.externalArtifacts = externalArtifacts
+        def otherClassesDirs = new TreeSet()
+        if (lazy.classesDirs != null) {
+            try {
+                lazy.classesDirs.files.each { File d ->
+                    def p = d.canonicalPath
+                    if (!p.replace('\\', '/').contains('/classes/kotlin/')) {
+                        otherClassesDirs << p
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        unit.otherClassesDirs = otherClassesDirs.toList()
         if (lazy.javaOnly) {
             unit.extraKotlinDirs = lazy.generated == null ? [] : lazy.generated.files.collect { it.canonicalPath }.sort(false)
             return unit

@@ -10,7 +10,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class ConfigTest {
-    private fun parse(toml: String): Config = Config.parse(toml.trimIndent().lines(), "kotachi.toml")
+    private fun parse(toml: String): Config = Config.parse(toml.trimIndent(), "kotachi.toml")
 
     @Test
     fun `parses multiline arrays, comments and brace globs`() {
@@ -67,5 +67,67 @@ class ConfigTest {
         assertEquals("architecture", Config.resolve(dir, null).profile)
         val twice = assertFailsWith<ToolError> { Config.resolve(dir, settings) }
         assertTrue("configured twice" in twice.message.orEmpty(), twice.message)
+    }
+
+    @Test
+    fun `parses library model settings, glob files, and inline model overrides`(@TempDir dir: Path) {
+        val modelDir = dir.resolve("models")
+        modelDir.toFile().mkdirs()
+        modelDir.resolve("custom.toml").writeText(
+            """
+            [library]
+            name = "acme"
+
+            [roots]
+            entry_annotations = ["com.acme.Handler"]
+            member_ref_attributes = ["com.acme.Workflow#onFailure"]
+            """.trimIndent(),
+        )
+        val config = parse(
+            """
+            disable_models = ["spring", "jackson"]
+            meta_annotations = "project"
+
+            [models]
+            files = ["models/*.toml"]
+
+            [models.roots]
+            instantiated_annotations = ["com.acme.Bean"]
+            expr_ref_attributes = ["com.acme.Guard#expr"]
+
+            [models.reflection]
+            reflective_serializer = true
+            proxy_type_annotations = ["com.acme.Proxied"]
+            """,
+        )
+        assertEquals(listOf("spring", "jackson"), config.disableModels)
+        assertEquals("project", config.metaAnnotations)
+        assertEquals(listOf("models/*.toml"), config.modelFiles)
+        assertEquals(mapOf("reflection.reflective_serializer" to true), config.inlineModelFlags)
+
+        val models = Config.resolveModels(dir, config)
+        assertTrue(models.roots().entryAnnotations().matches("com.acme.Handler"))
+        assertTrue(models.roots().instantiatedAnnotations().matches("com.acme.Bean"))
+        assertEquals(setOf("onFailure"), models.roots().memberRefAttributes()["com.acme.Workflow"])
+        assertEquals(setOf("expr"), models.roots().exprRefAttributes()["com.acme.Guard"])
+        assertTrue(models.reflection().proxyTypeAnnotations().matches("com.acme.Proxied"))
+        assertTrue(models.hasReflectiveSerializer(emptyList(), emptyList()))
+        assertFalse(models.roots().instantiatedAnnotations().matches("org.springframework.stereotype.Service"))
+    }
+
+    @Test
+    fun `rejects unknown model packs, sections, keys, and meta_annotations modes`() {
+        val badConfigs = listOf(
+            """disable_models = ["no-such-pack"]""",
+            """meta_annotations = "bogus"""",
+            "[models]\nunknown = []",
+            "[models.unknown]\nentry_annotations = []",
+            "[models.roots]\nunknown_key = []",
+            """[models.roots]
+di_container = "yes"""",
+        )
+        for (bad in badConfigs) {
+            assertFailsWith<ToolError>(bad) { parse(bad) }
+        }
     }
 }

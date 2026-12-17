@@ -1,7 +1,12 @@
 package io.pfaulabs.kotachi.semantic
 
+import io.pfaulabs.deslop.jvm.bytecode.BytecodeRefScanner
+import io.pfaulabs.deslop.jvm.scan.ExternalResourceScanner
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.HashSet // determinism: lookup only
+import java.util.TreeMap
+import java.util.TreeSet
 import kotlin.io.path.extension
 import kotlin.io.path.isDirectory
 import kotlin.io.path.isRegularFile
@@ -22,17 +27,6 @@ private val KOTLIN_DECLARED_NAME = Regex(
 
 /** Generator banners sit in a file's first lines. */
 private const val STUB_MARKER_WINDOW = 2_000
-
-private const val ASCII_LIMIT = 128
-
-private val IDENTIFIER_START = BooleanArray(ASCII_LIMIT) {
-    val ch = it.toChar()
-    ch in 'a'..'z' || ch in 'A'..'Z' || ch == '_' || ch == '$'
-}
-
-private val IDENTIFIER_PART = BooleanArray(ASCII_LIMIT) {
-    IDENTIFIER_START[it] || it.toChar() in '0'..'9'
-}
 
 /** Resources are scanned for class names; anything larger is data, not configuration. */
 private const val MAX_SCANNED_RESOURCE_BYTES = 1_000_000L
@@ -69,22 +63,127 @@ private val STUB_MARKER = Regex(
 )
 
 /**
- * Identifiers in the code (not the comments) of Java sources, and of other build variants' sources:
- * code kotachi does not resolve, whose names keep Kotlin declarations alive.
+ * Scans all external inputs of [unit]: resources (including `META-INF/services`, `spring.factories`,
+ * `AutoConfiguration.imports`, `plugin.yml`/`paper-plugin.yml`, XML/YAML/properties, and GraphQL
+ * schemas via [ExternalResourceScanner]), compiled sibling bytecode via [BytecodeRefScanner],
+ * uncompiled sibling Java/Groovy/Scala sources, and inactive Android/KMP variant sources.
  */
-internal fun scanUnitJavaIdentifiers(root: Path, unit: UnitModel): List<String> {
-    val names = HashSet<String>() // determinism: lookup only
-    for (javaRoot in (unit.kotlinRoots + unit.javaRoots + unit.generatedRoots).toSortedSet()) {
-        walkSorted(root.resolve(javaRoot))
-            .filter { it.extension == "java" }
+internal fun scanUnitExternalRefs(root: Path, unit: UnitModel, stringNames: Set<String> = emptySet()): ExternalRefs {
+    val classesDirs = unit.otherClassesDirs.map { root.resolve(it).normalize() }
+    val bytecode = BytecodeRefScanner.scanDirs(classesDirs)
+
+    val resourceDirs = unit.resourceRoots.map { root.resolve(it).normalize() }
+    val siblingSourceDirs = if (bytecode.scannedOtherBytecode()) {
+        emptyList()
+    } else {
+        unit.otherSourceDirs.map { root.resolve(it).normalize() }
+    }
+    val scanned = ExternalResourceScanner.scan(resourceDirs, siblingSourceDirs)
+
+    val identifiers = HashSet<String>(scanned.otherLangIdentifiers()) // determinism: lookup only
+    val resourceFqNames = TreeSet<String>(scanned.resourceFqNames())
+    resourceFqNames += stringNames
+    resourceFqNames += unit.referencedNames.map { it.replace('$', '.') }
+
+    // Also scan non-standard text resources (such as Android XML/custom configs) using kotachi's dotted-name pass.
+    scanExtraTextResources(resourceDirs, resourceFqNames)
+
+    // When compiled sibling bytecode is absent, scan Java sources for identifiers too;
+    // when bytecode is present, still extract string-literal FQCNs (e.g. reflection constants).
+    scanSiblingSources(root, unit, !bytecode.scannedOtherBytecode(), identifiers, resourceFqNames)
+
+    // Inactive Android variants and KMP targets are never compiled here; keep Kotlin-aware identifier scanning.
+    scanInactiveRoots(root, unit, identifiers)
+
+    return ExternalRefs(
+        otherLangIdentifiers = identifiers.sorted(),
+        serviceProviders = scanned.serviceProviders().toList(),
+        resourceFqNames = resourceFqNames.toList(),
+        graphqlTypeFields = scanned.graphqlTypeFields().mapValuesTo(TreeMap()) { (_, fields) -> fields.toList() },
+        bytecodeTypes = bytecode.types().toList(),
+        bytecodeMethods = bytecode.methods().toList(),
+        bytecodeFields = bytecode.fields().toList(),
+        bytecodeImplementorsBySuperFq =
+        bytecode.implementorsBySuperFq().mapValuesTo(TreeMap()) { (_, impls) -> impls.toList() },
+        scannedOtherBytecode = bytecode.scannedOtherBytecode(),
+    )
+}
+
+private fun scanExtraTextResources(resourceDirs: List<Path>, out: MutableSet<String>) {
+    for (resourceDir in resourceDirs) {
+        walkSorted(resourceDir)
+            .filter { isScannedResource(it) }
+            .forEach { file ->
+                val text = runCatching { file.readText() }.getOrNull() ?: return@forEach
+                DOTTED_NAME.findAll(text).forEach { out += it.value.replace('$', '.') }
+            }
+    }
+}
+
+private val SIBLING_SOURCE_EXTS = setOf("java", "groovy", "scala")
+
+private fun scanSiblingSources(
+    root: Path,
+    unit: UnitModel,
+    scanIdentifiers: Boolean,
+    identifiers: MutableSet<String>,
+    fqNames: MutableSet<String>,
+) {
+    val extraDirs = if (scanIdentifiers) emptyList() else unit.otherSourceDirs
+    val dirs = (unit.kotlinRoots + unit.javaRoots + unit.generatedRoots + extraDirs).toSortedSet()
+    val extensions = if (scanIdentifiers) setOf("java") else SIBLING_SOURCE_EXTS
+    for (dir in dirs) {
+        walkSorted(root.resolve(dir))
+            .filter { it.extension in extensions }
             .forEach { file ->
                 val text = file.readText()
                 if (!STUB_MARKER.containsMatchIn(text.take(STUB_MARKER_WINDOW))) {
-                    scanJavaFileIdentifiers(text, names)
+                    if (scanIdentifiers) {
+                        ExternalResourceScanner.scanSourceFileIdentifiers(text, identifiers)
+                    }
+
+                    scanSourceStringFqNames(text, fqNames)
                 }
             }
     }
+}
 
+private const val TRIPLE_QUOTE = "\"\"\""
+
+private fun scanSourceStringFqNames(text: String, out: MutableSet<String>) {
+    var i = 0
+    while (i < text.length) {
+        val c = text[i]
+        i = when {
+            c == '/' -> skipSlashComment(text, i)
+            c == '"' -> scanQuotedLiteral(text, i, out)
+            c == '\'' -> literalEnd(text, i)
+            else -> i + 1
+        }
+    }
+}
+
+private fun skipSlashComment(text: String, start: Int): Int = when (text.getOrNull(start + 1)) {
+    '/' -> text.indexOf('\n', start).let { if (it < 0) text.length else it + 1 }
+    '*' -> text.indexOf("*/", start + 2).let { if (it < 0) text.length else it + 2 }
+    else -> start + 1
+}
+
+private fun scanQuotedLiteral(text: String, start: Int, out: MutableSet<String>): Int {
+    if (text.startsWith(TRIPLE_QUOTE, start)) {
+        val bodyStart = start + TRIPLE_QUOTE.length
+        val close = text.indexOf(TRIPLE_QUOTE, bodyStart)
+        val end = if (close < 0) text.length else close
+        ExternalResourceScanner.scanTextForFqNames(text.substring(bodyStart, end), out)
+        return minOf(end + TRIPLE_QUOTE.length, text.length)
+    }
+
+    val end = literalEnd(text, start)
+    ExternalResourceScanner.scanTextForFqNames(text.substring(start + 1, end), out)
+    return end
+}
+
+private fun scanInactiveRoots(root: Path, unit: UnitModel, out: MutableSet<String>) {
     for (inactiveRoot in unit.inactiveRoots) {
         walkSorted(root.resolve(inactiveRoot))
             .filter { it.extension == "java" || it.extension == "kt" }
@@ -95,77 +194,11 @@ internal fun scanUnitJavaIdentifiers(root: Path, unit: UnitModel): List<String> 
                     val code = KOTLIN_DECLARED_NAME.replace(withoutComments(text)) {
                         it.value.removeSuffix(it.groupValues[1])
                     }
-                    scanPlainIdentifiers(code, names)
+                    ExternalResourceScanner.scanSourceFileIdentifiers(code, out)
                 } else {
-                    scanJavaFileIdentifiers(text, names)
+                    ExternalResourceScanner.scanSourceFileIdentifiers(text, out)
                 }
             }
-    }
-
-    return names.sorted()
-}
-
-/** Single-pass scan of Java-like [text] adding `[A-Za-z_$][A-Za-z0-9_$]*` identifiers outside comments into [out]. */
-internal fun scanJavaFileIdentifiers(text: String, out: MutableSet<String>) {
-    val length = text.length
-    var i = 0
-    while (i < length) {
-        val c = text[i]
-        when {
-            c.code < ASCII_LIMIT && IDENTIFIER_START[c.code] -> {
-                val start = i
-                i++
-                while (i < length && text[i].code < ASCII_LIMIT && IDENTIFIER_PART[text[i].code]) {
-                    i++
-                }
-                out += text.substring(start, i)
-            }
-
-            c == '/' -> {
-                val end = commentEnd(text, i)
-                i = if (end >= 0) end else i + 1
-            }
-
-            c == '"' || c == '\'' -> {
-                val end = literalEnd(text, i)
-                scanPlainIdentifiers(text, out, i + 1, end)
-                i = end
-            }
-
-            else -> i++
-        }
-    }
-}
-
-/** Scans `[A-Za-z_$][A-Za-z0-9_$]*` identifiers in `[start, end)` of [text] into [out]. */
-private fun scanPlainIdentifiers(text: String, out: MutableSet<String>, start: Int = 0, end: Int = text.length) {
-    var i = start
-    while (i < end) {
-        val c = text[i]
-        if (c.code < ASCII_LIMIT && IDENTIFIER_START[c.code]) {
-            val tokenStart = i
-            i++
-            while (i < end && text[i].code < ASCII_LIMIT && IDENTIFIER_PART[text[i].code]) {
-                i++
-            }
-            out += text.substring(tokenStart, i)
-        } else {
-            i++
-        }
-    }
-}
-
-/** End offset of the `//` or `/* */` comment at [slashIndex], or `-1` if `/` does not start one. */
-private fun commentEnd(text: String, slashIndex: Int): Int {
-    val nextIndex = slashIndex + 1
-    if (nextIndex >= text.length) {
-        return -1
-    }
-
-    return when (text[nextIndex]) {
-        '/' -> text.indexOf('\n', slashIndex + 2).let { if (it < 0) text.length else it + 1 }
-        '*' -> text.indexOf("*/", slashIndex + 2).let { if (it < 0) text.length else it + 2 }
-        else -> -1
     }
 }
 
@@ -210,21 +243,6 @@ private fun literalEnd(text: String, start: Int): Int {
 
 internal fun isScannedResource(path: Path): Boolean =
     Files.size(path) < MAX_SCANNED_RESOURCE_BYTES && path.extension !in BINARY_EXTENSIONS
-
-internal fun scanUnitResourceNames(root: Path, unit: UnitModel, stringNames: Set<String> = emptySet()): List<String> {
-    val names = HashSet<String>(stringNames) // determinism: lookup only
-    names += unit.referencedNames
-    for (resourceRoot in unit.resourceRoots) {
-        walkSorted(root.resolve(resourceRoot))
-            .filter { isScannedResource(it) }
-            .forEach { file ->
-                val text = runCatching { file.readText() }.getOrNull() ?: return@forEach
-                DOTTED_NAME.findAll(text).forEach { names += it.value.replace('$', '.') }
-            }
-    }
-
-    return names.sorted()
-}
 
 /** The files under [dir], sorted; none when it is not a directory. */
 @Suppress("ForbiddenMethodCall") // sorted before anyone sees the order

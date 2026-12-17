@@ -7,8 +7,8 @@ import java.util.TreeMap
 
 /**
  * Unit tests that depend on the real clock: they sleep for real and then assert, or they
- * assert on a wall-clock reading or a measured duration. Such tests are slow, and flaky on
- * a loaded CI machine.
+ * assert on a wall-clock reading or a measured duration (driven by declarative [LibraryModels]).
+ * Such tests are slow, and flaky on a loaded CI machine.
  */
 object TimeInTest : Rule {
     override val meta = RuleMeta(
@@ -24,45 +24,15 @@ object TimeInTest : Rule {
             "or wait for the condition itself",
     )
 
-    private val SLEEPS =
-        setOf("ext|java.lang.Thread.sleep", "ext|java.util.concurrent.TimeUnit.sleep", "ext|kotlinx.coroutines.delay")
-
-    /** Clock readings that are real time. Calls given arguments (`Instant.now(clock)`) use the clock passed. */
-    private val CLOCKS = setOf(
-        "ext|java.lang.System.currentTimeMillis",
-        "ext|java.lang.System.nanoTime",
-        "ext|java.time.Instant.now",
-        "ext|java.time.LocalDateTime.now",
-        "ext|java.time.LocalDate.now",
-        "ext|java.time.LocalTime.now",
-        "ext|java.time.OffsetDateTime.now",
-        "ext|java.time.ZonedDateTime.now",
-        "ext|kotlin.time.Clock.System.now",
-        "ext|kotlinx.datetime.Clock.System.now",
-        "ext|kotlin.time.TimeSource.Monotonic.markNow",
-        "ext|kotlin.time.TimeMark.elapsedNow",
-        "ext|kotlin.system.measureTimeMillis",
-        "ext|kotlin.system.measureNanoTime",
-        "ext|kotlin.time.measureTime",
-        "ext|kotlin.time.measureTimedValue",
-    )
-
-    private const val RUN_TEST = "ext|kotlinx.coroutines.test.runTest"
-    private val REAL_TIME_BUILDERS = setOf("ext|kotlinx.coroutines.runBlocking")
-    private val DISPATCH =
-        setOf("ext|kotlinx.coroutines.withContext", "ext|kotlinx.coroutines.launch", "ext|kotlinx.coroutines.async")
-    private val REAL_DISPATCHERS =
-        setOf("ext|kotlinx.coroutines.Dispatchers.IO", "ext|kotlinx.coroutines.Dispatchers.Default")
-
-    private val WORKERS = setOf(
-        "ext|kotlinx.coroutines.launch",
-        "ext|kotlinx.coroutines.async",
-        "ext|kotlin.concurrent.thread",
-        "ext|java.lang.Thread",
-        "ext|java.util.concurrent.Executor.execute",
-        "ext|java.util.concurrent.ExecutorService.submit",
-        "ext|java.util.concurrent.CompletableFuture.runAsync",
-        "ext|java.util.concurrent.CompletableFuture.supplyAsync",
+    private val WORKER_CALL_NAMES = setOf(
+        "launch",
+        "async",
+        "thread",
+        "Thread",
+        "execute",
+        "submit",
+        "runAsync",
+        "supplyAsync",
     )
 
     private val ASSERTION_NAMES = setOf("expectThat", "expect", "verify", "coVerify", "fail")
@@ -95,7 +65,7 @@ object TimeInTest : Rule {
             for (call in calls) {
                 val what = when {
                     isRealSleep(program, call, decl) -> "sleep"
-                    call.to in CLOCKS && "with-args" !in call.flags && assertionAround(call) != null -> "clock"
+                    "wall-clock" in call.flags && assertionAround(call) != null -> "clock"
                     else -> continue
                 }
                 val ordinal = seen.getOrDefault("$what|${call.to}", 0) + 1
@@ -109,7 +79,7 @@ object TimeInTest : Rule {
 
     /** A sleep the test itself waits on, in real time, outside a polling loop. */
     private fun isRealSleep(program: Program, call: Ref, decl: Decl): Boolean =
-        call.to in SLEEPS && "polling" !in call.flags && onTestPath(program, call) && realTime(call, decl)
+        "sleep" in call.flags && "polling" !in call.flags && onTestPath(program, call) && realTime(call, decl)
 
     /**
      * The assertion a clock reading flows into: as its argument, nested in another call there
@@ -136,22 +106,25 @@ object TimeInTest : Rule {
      * simulates slow work.
      */
     private fun onTestPath(program: Program, call: Ref): Boolean = call.frames.none { frame ->
+        val callee = frame.callee
         frame.kind == "object" ||
-            frame.callee in WORKERS ||
-            frame.callee?.let { program.decls[it] }?.let { !program.isTest(it) } == true
+            (callee != null && callee.startsWith("ext|") && simpleName(callee) in WORKER_CALL_NAMES) ||
+            callee?.let { program.decls[it] }?.let { !program.isTest(it) } == true
     }
 
     /** A sleep is real unless it is a coroutine `delay` under `runTest`'s virtual clock. */
     private fun realTime(call: Ref, decl: Decl): Boolean {
-        if (call.to != "ext|kotlinx.coroutines.delay") {
+        if (simpleName(call.to) != "delay") {
             return true
         }
 
         for (frame in call.frames) {
+            val calleeName = frame.callee?.let(::simpleName)
+            val dispatcher = frame.dispatcher
             when {
-                frame.callee == RUN_TEST -> return false
-                frame.callee in REAL_TIME_BUILDERS -> return true
-                frame.callee in DISPATCH && frame.calleeArgs.any { it in REAL_DISPATCHERS } -> return true
+                calleeName == "runTest" -> return false
+                calleeName == "runBlocking" -> return true
+                dispatcher != null && !dispatcher.contains("Test", ignoreCase = true) -> return true
             }
         }
 

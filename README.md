@@ -184,6 +184,9 @@ kotachi {
     ignore = listOf("overwide-contract")
     exclude = listOf(":samples")
     excludePaths = listOf("src/main/kotlin/legacy/**")
+    disableModels = listOf("spring")     // disable specific built-in deslop-jvm-core packs
+    modelsFiles = listOf("models/*.toml")
+    metaAnnotations = "all"              // all (default), project, or off
     rules {
         register("package-cycle") { enabled = true }
     }
@@ -191,18 +194,27 @@ kotachi {
 ```
 
 <details>
-<summary><b><code>kotachi.toml</code> (for standalone CLI)</b></summary>
+<summary><b><code>kotachi.toml</code> (for standalone CLI &amp; inline library models)</b></summary>
 
-Used by the standalone CLI, or by the Gradle plugin when `kotachi { }` sets nothing (having both fails):
+Used by the standalone CLI, or by the Gradle plugin when `kotachi { }` sets nothing (having both fails). Built-in framework knowledge comes from [`deslop-jvm-core`](https://github.com/PfauLabs/deslop-jvm-core)'s 42 declarative `.toml` packs and can be extended with files or inline `[models.<section>]` tables:
 
 ```toml
 profile = "slop"
 ignore = ["overwide-contract"]
 exclude = [":samples"]
 exclude_paths = ["src/main/kotlin/legacy/**"]
+disable_models = ["spring"]
+meta_annotations = "all"
 
 [rules.package-cycle]
 enabled = true
+
+[models]
+files = ["models/*.toml"]
+
+[models.roots]
+entry_annotations = ["com.acme.CustomEndpoint"]
+member_ref_attributes = ["com.acme.Workflow#onFailure"]
 ```
 
 </details>

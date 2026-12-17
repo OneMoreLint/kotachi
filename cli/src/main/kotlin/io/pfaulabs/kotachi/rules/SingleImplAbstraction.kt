@@ -26,9 +26,6 @@ object SingleImplAbstraction : Rule {
     private val MOCK_CALL =
         Regex("""^(mock|mockk|mockkClass|relaxedMock|spy|spyk|stub|fake)""", RegexOption.IGNORE_CASE)
 
-    /** `@MockK`, `@Mock`, `@MockBean`, `@MockkBean`, `@SpyK`, `@Spy`. */
-    private val MOCK_ANNOTATION = Regex("""\.(Mock|Spy)\w*$""", RegexOption.IGNORE_CASE)
-
     private val SKIP_FLAGS = setOf("fun-interface", "sealed", "expect", "actual", "external")
 
     /** One implementation: a class or object ([decl]), or an object expression (no [decl]). */
@@ -55,6 +52,10 @@ object SingleImplAbstraction : Rule {
 
     /** The one production class or object that implements [decl], final and in its Gradle project. */
     private fun soleImplementation(program: Program, decl: Decl): Decl? {
+        if (program.bytecodeImplementorsBySuperFq[decl.fqName].orEmpty().isNotEmpty()) {
+            return null
+        }
+
         val impl = implementations(program, decl).singleOrNull() ?: return null
         // An object expression is a function with names; an abstraction it implements costs little.
         val implDecl = impl.decl ?: return null
@@ -64,6 +65,11 @@ object SingleImplAbstraction : Rule {
 
         // A subtype that is itself abstract or open stands for a hierarchy, not one implementation.
         if (implDecl.kind == DeclKind.INTERFACE || implDecl.modality != "final") {
+            return null
+        }
+
+        // A proxied sole implementation (`@Transactional`, `@Async`, `@PreAuthorize`, etc.) needs its interface seam.
+        if (program.hasProxyTypeAnnotation(implDecl)) {
             return null
         }
 
@@ -81,12 +87,28 @@ object SingleImplAbstraction : Rule {
             return false
         }
 
-        // Outside callers may implement it; a framework or Java may implement it.
-        if (program.isOutsideApi(decl) || program.hasFrameworkAnnotation(decl)) {
+        // Outside callers may implement it; a framework, proxy, or sibling language may implement it.
+        if (program.isOutsideApi(decl) || hasFrameworkAbstractionAnnotation(program, decl)) {
             return false
         }
 
-        return decl.name !in program.javaIdentifiers && decl.fqName !in program.resourceNames
+        return decl.name !in program.javaIdentifiers &&
+            decl.fqName !in program.resourceNames &&
+            decl.fqName !in program.serviceProviders &&
+            decl.fqName !in program.bytecodeTypes
+    }
+
+    private fun hasFrameworkAbstractionAnnotation(program: Program, decl: Decl): Boolean {
+        val roots = program.models.roots()
+        val reflection = program.models.reflection()
+        val bp = program.models.boilerplate()
+        return program.hasMatchingAnnotation(decl, roots.entryAnnotations()) ||
+            program.hasMatchingAnnotation(decl, roots.instantiatedAnnotations()) ||
+            program.hasMatchingAnnotation(decl, reflection.serializerTypeAnnotations()) ||
+            program.hasProxyTypeAnnotation(decl) ||
+            program.hasMatchingAnnotation(decl, bp.entityAnnotations()) ||
+            program.hasMatchingAnnotation(decl, bp.beanAnnotations()) ||
+            program.hasRuntimeProjectAnnotation(decl)
     }
 
     /**
@@ -116,13 +138,20 @@ object SingleImplAbstraction : Rule {
     }
 
     /** Types of test fields a mocking library fills in: `@MockK lateinit var repo: Repo`. */
-    private fun mockFieldTypes(program: Program): Set<String> = program.decls.values
-        .filter { field ->
-            program.isTest(field) &&
-                field.kind == DeclKind.PROPERTY &&
-                field.annotations.any { MOCK_ANNOTATION.containsMatchIn(it) }
+    private fun mockFieldTypes(program: Program): Set<String> {
+        val mockAnnos = program.models.test().mockAnnotations()
+        if (mockAnnos.isEmpty()) {
+            return emptySet()
         }
-        .mapNotNullTo(TreeSet()) { it.returnType?.removeSuffix("?")?.substringBefore('<') }
+
+        return program.decls.values
+            .filter { field ->
+                program.isTest(field) &&
+                    field.kind == DeclKind.PROPERTY &&
+                    program.hasMatchingAnnotation(field, mockAnnos)
+            }
+            .mapNotNullTo(TreeSet()) { it.returnType?.removeSuffix("?")?.substringBefore('<') }
+    }
 
     private fun finding(program: Program, decl: Decl, impl: Decl): Finding {
         val name = program.displayName(decl)

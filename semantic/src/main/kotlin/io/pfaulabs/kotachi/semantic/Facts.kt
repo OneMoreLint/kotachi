@@ -6,7 +6,7 @@ import kotlinx.serialization.Serializable
  * Bumped on every change to the shape or meaning of [ProgramFacts]. Facts with another
  * version are never read: they come from another kotachi and are treated as absent.
  */
-const val FACTS_FORMAT_VERSION = 14
+const val FACTS_FORMAT_VERSION = 15
 
 /**
  * Everything the rules know about a program, extracted in one run from one build model.
@@ -28,15 +28,32 @@ data class ProgramFacts(
     /** References to project declarations, plus [RefKind.CALL] references to external (`ext|...`) targets. */
     val refs: List<Ref>,
     val suppressions: List<Suppression>,
-    /** Identifiers in sources kotachi does not analyze (Java, other Android variants): callers it cannot see. */
-    val javaIdentifiers: List<String>,
-    /**
-     * Dotted names in resource files (service loaders, framework configs) and in Kotlin string literals
-     * (`Class.forName`).
-     */
-    val resourceNames: List<String>,
+    /** External references from resources, GraphQL schemas, sibling sources, and compiled sibling bytecode. */
+    val externalRefs: ExternalRefs = ExternalRefs(),
     /** Functions whose body only returns a constant and that carry a comment; see [Stub]. */
     val stubs: List<Stub>,
+)
+
+@Serializable
+data class ExternalRefs(
+    /** Identifiers in uncompiled sibling sources (Java, Groovy, Scala) and inactive Kotlin variants/targets. */
+    val otherLangIdentifiers: List<String> = emptyList(),
+    /** Service interfaces and providers from `META-INF/services/`, `spring.factories`, and `*.imports`. */
+    val serviceProviders: List<String> = emptyList(),
+    /** Fully-qualified names in resources, `plugin.yml`, Android manifests, and Kotlin string literals. */
+    val resourceFqNames: List<String> = emptyList(),
+    /** GraphQL SDL `typeName -> fieldNames` mappings from `*.graphql` / `*.graphqls` / `*.gql`. */
+    val graphqlTypeFields: Map<String, List<String>> = emptyMap(),
+    /** Types referenced in compiled sibling Java/Groovy/Scala bytecode. */
+    val bytecodeTypes: List<String> = emptyList(),
+    /** Methods referenced in compiled sibling bytecode (`Owner#name(params)`). */
+    val bytecodeMethods: List<String> = emptyList(),
+    /** Fields referenced in compiled sibling bytecode (`Owner#field`). */
+    val bytecodeFields: List<String> = emptyList(),
+    /** Supertype FQCN to implementing class/lambda markers from compiled sibling bytecode. */
+    val bytecodeImplementorsBySuperFq: Map<String, List<String>> = emptyMap(),
+    /** True when at least one compiled sibling `.class` file was parsed. */
+    val scannedOtherBytecode: Boolean = false,
 )
 
 @Serializable
@@ -49,6 +66,8 @@ data class UnitFacts(
     val mainClasses: List<String>,
     /** File names of the libraries on the unit's classpath, as `jackson-databind-2.17.2.jar`. */
     val libraries: List<String> = emptyList(),
+    /** Resolved external Maven dependency coordinates (`group:artifact:version`). */
+    val externalArtifacts: List<String> = emptyList(),
 )
 
 @Serializable
@@ -118,8 +137,8 @@ data class Decl(
      * custom-getter, custom-setter, pure-initializer (a property whose initializer, if any, has no effects), ...
      */
     val flags: List<String> = emptyList(),
-    /** Resolved class names of the annotations on this declaration, opt-in and DSL markers left out. */
-    val annotations: List<String> = emptyList(),
+    /** Annotations on this declaration, with transitive meta-annotations and string attributes. */
+    val annotationUses: List<AnnotationFact> = emptyList(),
     /** Members this one overrides directly: project keys or `ext|...`. */
     val overrides: List<String> = emptyList(),
     /** Supertypes of a class with their type arguments, as project keys or `ext|...` plus `<args>`. */
@@ -136,7 +155,24 @@ data class Decl(
      * (`ext|com.github.ajalt.clikt.parameters.options.option` for `by option("--x").int()`).
      */
     val delegate: String? = null,
-)
+) {
+    /** Resolved class names of the annotations on this declaration, opt-in and DSL markers left out. */
+    val annotations: List<String> get() = annotationUses.map { it.fqName }
+}
+
+/** One annotation application on a declaration or parameter, with its meta-annotations and string arguments. */
+@Serializable
+data class AnnotationFact(
+    val fqName: String,
+    /** Transitive meta-annotation FQ names (excluding `kotlin.annotation.*` and `java.lang.annotation.*`). */
+    val metaAnnotations: List<String> = emptyList(),
+    /** Named string (and string-array) attribute values, sorted by attribute name. */
+    val attrStrings: Map<String, List<String>> = emptyMap(),
+) {
+    val simpleName: String get() = fqName.substringAfterLast('.')
+
+    fun allStringArgs(): List<String> = attrStrings.values.flatten()
+}
 
 @Serializable
 data class Param(
@@ -150,6 +186,8 @@ data class Param(
     val typePos: Pos? = null,
     /** The default value, as `null` in `name: String? = null`. */
     val defaultPos: Pos? = null,
+    /** Annotations on this parameter (for reflective payload detection, etc.). */
+    val annotationUses: List<AnnotationFact> = emptyList(),
 )
 
 @Serializable

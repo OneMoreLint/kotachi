@@ -1,54 +1,21 @@
 package io.pfaulabs.kotachi.rules
 
+import io.pfaulabs.deslop.jvm.model.FqMatcher
 import io.pfaulabs.kotachi.semantic.Decl
 import io.pfaulabs.kotachi.semantic.DeclKind
+import io.pfaulabs.kotachi.semantic.RefKind
 import java.util.TreeMap
 import java.util.TreeSet
 
-/** Annotations in otherwise inert packages that do make a declaration reachable from outside. */
-private val ROOT_ANNOTATIONS = setOf("kotlin.js.JsExport", "kotlin.jvm.JvmStatic", "kotlin.native.CName")
-
 /**
- * Annotations that ask a processor or a compiler plugin for a codec of the class. The codec is used by
- * whoever (de)serializes the type, and that code names it; the annotation itself uses nothing.
+ * Scope annotations that only bind a lifecycle in naming DI containers (Dagger, Guice), where
+ * classes are instantiated only when an injection site names them.
  */
-private val CODEC_ANNOTATIONS = setOf(
-    "kotlinx.serialization.Serializable",
-    "com.squareup.moshi.JsonClass",
-    "ru.tinkoff.kora.json.common.annotation.Json",
-)
-
-/**
- * Annotations that let a dependency injector create the class. Dagger, Hilt and Guice do when an injection site,
- * which names the class, asks for it, so there they make nothing reachable; Spring and Micronaut also look beans up
- * by type. `@Inject` on a function does: the injector calls it.
- */
-private val INJECTION_MARKERS = setOf(
-    "javax.inject.Inject",
-    "jakarta.inject.Inject",
-    "com.google.inject.Inject",
+private val DI_SCOPE_ANNOTATIONS = setOf(
     "javax.inject.Singleton",
     "jakarta.inject.Singleton",
     "com.google.inject.Singleton",
-    "dagger.Reusable",
-    "dagger.assisted.AssistedInject",
-    "dagger.assisted.AssistedFactory",
-    "dagger.hilt.android.lifecycle.HiltViewModel",
-    // Android creates entry points from the manifest and layouts, whose names kotachi reads.
-    "dagger.hilt.android.AndroidEntryPoint",
-    "dagger.hilt.android.HiltAndroidApp",
 )
-private val INJECTION_MARKER_PACKAGES = listOf("dagger.hilt.android.scopes.", "dagger.hilt.android.qualifiers.")
-
-/** Packages of frameworks that find and create the class from its annotated members: test runners, JMH. */
-private val CREATING_FRAMEWORKS = listOf("org.junit.", "org.testng.", "kotlin.test.", "org.openjdk.jmh.", "io.kotest.")
-
-/** Injectors on a unit's classpath that create a class only for an injection site that names it. */
-private val NAMING_INJECTORS = Regex("""(dagger|guice)-\d.*\.jar""")
-
-/** Libraries on a unit's classpath that read and write the fields of any object by reflection. */
-private val REFLECTIVE_SERIALIZERS =
-    Regex("""(jackson-databind|gson|moshi|firebase-firestore|firebase-database)-.*\.jar""")
 
 internal val TYPE_KINDS = setOf(
     DeclKind.CLASS,
@@ -57,6 +24,9 @@ internal val TYPE_KINDS = setOf(
     DeclKind.ENUM_CLASS,
     DeclKind.ANNOTATION_CLASS,
 )
+
+private const val FRAMEWORK = "framework annotation"
+private const val DEFERRED_FRAMEWORK = "__deferred__"
 
 /** Why each root of `unwired-code` is a root, also what the evidence line cites, and what comes alive along. */
 internal class Roots(val program: Program) {
@@ -70,8 +40,8 @@ internal class Roots(val program: Program) {
     val selfRegistering = TreeSet<String>()
 
     /**
-     * Members a framework calls on an instance (`@EventHandler`, `@Scheduled`) of a class it does not
-     * create: they come alive with their class, once something creates or registers it.
+     * Members a framework calls or injects on an instance (`@EventHandler`, `@Inject`, `@PostConstruct`)
+     * of a class it does not create: they come alive with their class, once something creates or registers it.
      */
     val deferred = TreeSet<String>()
 
@@ -93,18 +63,10 @@ internal class Roots(val program: Program) {
         unit.mainClasses.mapTo(TreeSet()) { it.replace('$', '.') }
     }
 
-    private val reflectiveUnits: Set<String> = program.units.filterValues { unit ->
-        unit.libraries.any { REFLECTIVE_SERIALIZERS.matches(it) }
-    }.keys
-
-    private val namingInjectorUnits: Set<String> = program.units.filterValues { unit ->
-        unit.libraries.any { NAMING_INJECTORS.matches(it) }
-    }.keys
-
     init {
         for (decl in program.decls.values) {
             val reason = reason(decl)
-            if (reason == FRAMEWORK && isInstanceMember(decl)) {
+            if (reason == DEFERRED_FRAMEWORK) {
                 deferred += decl.key
             } else if (reason != null) {
                 reasons[decl.key] = reason
@@ -141,48 +103,54 @@ internal class Roots(val program: Program) {
             return null
         }
 
-        return when {
-            "main" in decl.flags -> "main function"
-            isApplicationMain(decl) -> "application main class"
-            program.isGenerated(decl) -> "generated code"
-            program.isEffectivelyPublic(decl) && apiReason(decl) != null -> apiReason(decl)
-            hasRootAnnotation(decl) -> FRAMEWORK
-            decl.kind == DeclKind.PROPERTY && inAnnotatedClass(decl) -> "property of a framework-annotated class"
-            else -> namedReason(decl) ?: platformReason(decl)
-        }
+        return entryReason(decl)
+            ?: frameworkReason(decl)
+            ?: namedReason(program, decl)
+            ?: platformReason(decl)
     }
 
-    private fun namedReason(decl: Decl): String? = when {
-        // An override is called through its supertype, and lives with its class.
-        decl.visibility != "private" && "override" !in decl.flags && decl.name in program.javaIdentifiers ->
-            "named in Java sources or another build variant"
+    private fun entryReason(decl: Decl): String? = when {
+        "main" in decl.flags -> "main function"
+        isApplicationMain(mainClassesByUnit, decl) -> "application main class"
+        program.isGenerated(decl) -> "generated code"
+        program.isEffectivelyPublic(decl) -> apiReason(program, decl)
+        else -> null
+    }
 
-        namedInText(program, decl) -> "named in a resource or string"
+    private fun frameworkReason(decl: Decl): String? = when {
+        decl.kind in TYPE_KINDS && hasTypeFrameworkRoot(decl) -> FRAMEWORK
+
+        decl.kind !in TYPE_KINDS && hasMemberEntryRoot(decl) -> FRAMEWORK
+
+        decl.kind !in TYPE_KINDS && hasBindingOrLifecycle(program, decl) ->
+            if (decl.parent != null && program.decls[decl.parent]?.kind in TYPE_KINDS) {
+                DEFERRED_FRAMEWORK
+            } else {
+                FRAMEWORK
+            }
+
+        decl.kind == DeclKind.PROPERTY && inEntryAnnotatedClass(decl) -> "property of a framework-annotated class"
 
         else -> null
     }
 
-    private fun apiReason(decl: Decl): String? = when {
-        program.units[decl.unit]?.isLibrary == true -> "public API of a published module"
-        decl.unit in program.usedByExcluded -> "public API used by excluded modules"
-        else -> null
-    }
+    private fun hasTypeFrameworkRoot(decl: Decl): Boolean =
+        matchesRootMatcher(program, decl, nameOnly, program.models.roots().entryAnnotations()) ||
+            matchesRootMatcher(program, decl, nameOnly, program.models.roots().instantiatedAnnotations()) ||
+            program.hasRuntimeProjectAnnotation(decl) ||
+            implementsEntrySupertype(program, decl)
 
-    /** A member of a class that carries no framework annotation itself, nor one whose framework creates it. */
-    private fun isInstanceMember(decl: Decl): Boolean {
-        val parent = decl.parent?.let { program.decls[it] } ?: return false
-        val creates = decl.annotations.any { name -> CREATING_FRAMEWORKS.any { name.startsWith(it) } }
-        return parent.kind == DeclKind.CLASS && !creates && !hasRootAnnotation(parent) && !inAnnotatedClass(parent)
-    }
+    private fun hasMemberEntryRoot(decl: Decl): Boolean =
+        matchesRootMatcher(program, decl, nameOnly, program.models.roots().entryAnnotations()) ||
+            program.hasRuntimeProjectAnnotation(decl)
 
-    private fun hasRootAnnotation(decl: Decl): Boolean = decl.annotations.any { annotation ->
-        (annotation in ROOT_ANNOTATIONS || program.isFrameworkAnnotation(annotation)) &&
-            !(annotation in CODEC_ANNOTATIONS && decl.key in nameOnly) &&
-            !(isInjectionMarker(annotation) && decl.kind != DeclKind.FUN && decl.unit in namingInjectorUnits)
-    }
-
-    private fun inAnnotatedClass(decl: Decl): Boolean = program.ancestors(decl).any { parent ->
-        hasRootAnnotation(parent) && parent.kind != DeclKind.ANNOTATION_CLASS
+    /** True when an ancestor type is rooted by `entry_annotations` (not merely `instantiated_annotations`). */
+    private fun inEntryAnnotatedClass(decl: Decl): Boolean = program.ancestors(decl).any { parent ->
+        parent.kind != DeclKind.ANNOTATION_CLASS &&
+            (
+                matchesRootMatcher(program, parent, nameOnly, program.models.roots().entryAnnotations()) ||
+                    program.hasRuntimeProjectAnnotation(parent)
+                )
     }
 
     private fun isPlainCtorProperty(decl: Decl): Boolean {
@@ -192,34 +160,106 @@ internal class Roots(val program: Program) {
         }
 
         val machinery = listOf("data", "value", "inline", "expect", "actual", "external")
-        if (owner.kind != DeclKind.CLASS || owner.flags.any { it in machinery } || owner.unit in reflectiveUnits) {
+        if (owner.kind != DeclKind.CLASS || owner.flags.any { it in machinery } ||
+            program.hasReflectiveSerializer(owner.unit)
+        ) {
             return false
         }
 
         // A class created by code kotachi cannot see (Java, a resource, a framework) has its constructor fixed by it.
         return owner.key !in reasons &&
-            !program.hasFrameworkAnnotation(owner) && !program.hasFrameworkAnnotation(decl) &&
-            !program.handedToCallAsType(owner) && owner.key !in program.nativeVisible &&
+            !hasAnyFrameworkMarker(program, owner) &&
+            !hasAnyFrameworkMarker(program, decl) &&
+            !program.handedToCallAsType(owner) &&
+            owner.key !in program.nativeVisible &&
             !program.isJavaPropertyReferenced(decl)
     }
+}
 
-    private fun isApplicationMain(decl: Decl): Boolean {
-        val mainClasses = mainClassesByUnit[decl.unit].orEmpty()
-        if (mainClasses.isEmpty()) {
-            return false
-        }
+private fun namedReason(program: Program, decl: Decl): String? = when {
+    program.isBytecodeReferenced(decl) -> "named in compiled sibling bytecode"
 
-        if (decl.kind in TYPE_KINDS) {
-            return decl.fqName in mainClasses
-        }
+    // An override is called through its supertype, and lives with its class.
+    decl.visibility != "private" && "override" !in decl.flags && decl.name in program.javaIdentifiers ->
+        "named in Java sources or another build variant"
 
-        return decl.kind == DeclKind.FUN && decl.parent == null && decl.name == "main" &&
-            fileFacadeName(decl) in mainClasses
+    namedInText(program, decl) -> "named in a resource or string"
+
+    else -> null
+}
+
+private fun apiReason(program: Program, decl: Decl): String? = when {
+    program.units[decl.unit]?.isLibrary == true -> "public API of a published module"
+    decl.unit in program.usedByExcluded -> "public API used by excluded modules"
+    else -> null
+}
+
+private fun hasBindingOrLifecycle(program: Program, decl: Decl): Boolean =
+    program.hasMatchingAnnotation(decl, program.models.roots().bindingAnnotations()) ||
+        program.hasMatchingAnnotation(decl, program.models.annotations().lifecycleAnnotations())
+
+private fun matchesRootMatcher(program: Program, decl: Decl, nameOnly: Set<String>, matcher: FqMatcher): Boolean {
+    if (matcher.isEmpty() || decl.annotationUses.isEmpty()) {
+        return false
     }
 
-    private companion object {
-        const val FRAMEWORK = "framework annotation"
+    val daggerOrGuice = program.hasDiContainer(decl.unit)
+    val serializers = program.models.reflection().serializerTypeAnnotations()
+    for (annotation in decl.annotationUses) {
+        if (daggerOrGuice && decl.kind != DeclKind.FUN &&
+            program.annotationMatchesAny(annotation, DI_SCOPE_ANNOTATIONS)
+        ) {
+            continue
+        }
+
+        if (decl.key in nameOnly && !serializers.isEmpty() && program.annotationMatchesAny(annotation, serializers)) {
+            continue
+        }
+
+        if (program.annotationMatchesAny(annotation, matcher)) {
+            return true
+        }
     }
+
+    return false
+}
+
+private fun implementsEntrySupertype(program: Program, decl: Decl): Boolean {
+    val entrySupers = program.models.roots().entrySupertypes()
+    if (entrySupers.isEmpty()) {
+        return false
+    }
+
+    return program.supertypeFqNames(decl).any { entrySupers.matches(it) }
+}
+
+private fun hasAnyFrameworkMarker(program: Program, decl: Decl): Boolean {
+    val roots = program.models.roots()
+    val reflection = program.models.reflection()
+    val bp = program.models.boilerplate()
+    val cfg = program.models.config()
+    return program.hasMatchingAnnotation(decl, roots.entryAnnotations()) ||
+        program.hasMatchingAnnotation(decl, roots.instantiatedAnnotations()) ||
+        program.hasMatchingAnnotation(decl, roots.bindingAnnotations()) ||
+        program.hasMatchingAnnotation(decl, reflection.serializerTypeAnnotations()) ||
+        program.hasMatchingAnnotation(decl, bp.entityAnnotations()) ||
+        program.hasMatchingAnnotation(decl, cfg.annotations()) ||
+        program.hasMatchingAnnotation(decl, cfg.fieldAnnotations()) ||
+        program.hasRuntimeProjectAnnotation(decl)
+}
+
+private fun isApplicationMain(mainClassesByUnit: Map<String, Set<String>>, decl: Decl): Boolean {
+    val mainClasses = mainClassesByUnit[decl.unit].orEmpty()
+    if (mainClasses.isEmpty()) {
+        return false
+    }
+
+    if (decl.kind in TYPE_KINDS) {
+        return decl.fqName in mainClasses
+    }
+
+    return decl.kind == DeclKind.FUN && decl.parent == null && decl.name == "main" &&
+        fileFacadeName(decl) in mainClasses
 }
 
 private fun platformReason(decl: Decl): String? = when {
@@ -247,12 +287,13 @@ private fun namedInText(program: Program, decl: Decl): Boolean {
     return false
 }
 
-private fun fileFacadeName(decl: Decl): String {
+internal fun Program.handedToCallAsType(decl: Decl): Boolean = incoming[decl.key].orEmpty().any {
+    it.kind == RefKind.CALLABLE_REF || (it.kind != RefKind.CALL && it.argOf != null)
+}
+
+internal fun fileFacadeName(decl: Decl): String {
     val pkg = decl.fqName.removeSuffix(decl.name).removeSuffix(".")
     val facade =
         decl.pos.file.substringAfterLast('/').removeSuffix(".kt").replaceFirstChar { it.uppercase() } + "Kt"
     return listOf(pkg, facade).filter { it.isNotEmpty() }.joinToString(".")
 }
-
-private fun isInjectionMarker(annotation: String): Boolean =
-    annotation in INJECTION_MARKERS || INJECTION_MARKER_PACKAGES.any { annotation.startsWith(it) }

@@ -31,8 +31,8 @@ Guards are tested under [`tests/fixtures/write-only-state/variants/`](../../test
 - Any read, call, or `::` reference exists (tests included).
 - Custom getter/setter, delegate (`by mutableStateOf`, `by Delegates.observable`), `override`, `open`, `abstract`, interface property, `const`, or `expect`/`actual`/`external`.
 - Constructor property of a `data` class (`equals`/`hashCode`/`toString`/`componentN` read it).
-- Framework-annotated property (`@Inject`, `@Value`) or property of a state-reading framework class (ORM entities, serializable DTOs). DI constructor-only class annotations (`@Component`, `@Service`, `@Singleton`, Kora `@Component`/`@Root`, Koin `@Single`/`@Factory`, `@HiltViewModel`) and unreferenced project-local annotations do not suppress it.
-- Referenced from Java sources, or public API of a published module.
+- Framework-annotated property (`@Inject`, `@Value`, `[models.roots] binding_annotations`), reflective payload DTOs (`payload_param_annotations`), or property of a state-reading framework class (ORM entities, serializable DTOs). DI constructor-only class annotations (`instantiated_annotations`: `@Component`, `@Service`, `@Singleton`, Koin `@Single`/`@Factory`, etc.) and unreferenced project-local annotations do not suppress it.
+- Read from compiled sibling bytecode (field access or getter, excluding setter-only calls), Java sources, native JNI, or public API of a published module.
 
 ## Suppression
 

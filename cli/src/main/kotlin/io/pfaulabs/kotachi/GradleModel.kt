@@ -48,9 +48,13 @@ private data class RawUnit(
     val kotlinDirs: List<String>,
     val extraKotlinDirs: List<String> = emptyList(),
     val javaDirs: List<String>,
+    val otherSourceDirs: List<String> = emptyList(),
+    val otherClassesDirs: List<String> = emptyList(),
     val resourceDirs: List<String>,
     /** External libraries, in Gradle's order. */
     val classpath: List<String>,
+    /** Resolved external Maven dependency coordinates (`group:artifact:version`). */
+    val externalArtifacts: List<String> = emptyList(),
     /** Entries a plugin put on the Java classpath directly; those in a project's build directory are dropped. */
     val directClasspath: List<String> = emptyList(),
     /** Android: the platform. */
@@ -228,6 +232,9 @@ class GradleModelLoader(private val buildRoot: Path, private val progress: Progr
                             .filter { it in kotlinRootSet || it in generatedRoots }
                             .sorted()
                     }.filter { it.isNotEmpty() },
+                    externalArtifacts = raw.externalArtifacts.sorted(),
+                    otherSourceDirs = raw.otherSourceDirs.map { rel(root, Path.of(it)) }.sorted(),
+                    otherClassesDirs = raw.otherClassesDirs.map { rel(root, Path.of(it)) }.sorted(),
                 )
             }
         }
