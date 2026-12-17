@@ -1,0 +1,22 @@
+An empty marker interface (no members, no supertypes) tags types for generics or reflection.
+
+--- src/main/kotlin/demo/Services.kt
+interface UserRepository {
+    fun find(id: Int): String
+}
+
+class UserRepositoryImpl : UserRepository {
+    override fun find(id: Int): String = "user$id"
+}
++++
+interface UserRepository
+
+class UserRepositoryImpl : UserRepository {
+    fun find(id: Int): String = "user$id"
+}
+--- src/main/kotlin/demo/Main.kt
+    val users: UserRepository = UserRepositoryImpl()
+    println(users.find(1))
++++
+    val users: UserRepository = UserRepositoryImpl()
+    println(users)

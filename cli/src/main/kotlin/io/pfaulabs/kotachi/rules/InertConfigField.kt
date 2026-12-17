@@ -113,10 +113,11 @@ object InertConfigField : Rule {
         }
 
         val cfg = program.models.config()
+        val isEntity = program.hasMatchingAnnotation(owner, program.models.boilerplate().entityAnnotations())
         return when {
             program.hasMatchingAnnotation(owner, cfg.annotations()) -> Kind.ANNOTATED
             commandPackagePrefix(program, owner) != null -> Kind.COMMAND
-            CONFIG_NAME.containsMatchIn(owner.name) && "abstract" !in owner.flags -> Kind.NAMED
+            !isEntity && CONFIG_NAME.containsMatchIn(owner.name) && "abstract" !in owner.flags -> Kind.NAMED
             else -> null
         }
     }
