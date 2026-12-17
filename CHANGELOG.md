@@ -6,6 +6,11 @@ All notable changes to `kotachi` are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Republished the Gradle plugin (`io.pfaulabs.kotachi`) to the Gradle Plugin Portal after `pfaulabs.io`
+  domain verification.
+
 ## [0.8.0] - 2026-12-16
 
 ### Changed
