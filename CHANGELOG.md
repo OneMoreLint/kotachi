@@ -6,6 +6,10 @@ All notable changes to `kotachi` are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Upgraded `io.pfaulabs:deslop-jvm-core` to `0.1.5` and resolved it directly from Maven Central (removing the custom GitHub Pages Maven repository).
+
 ## [0.9.2] - 2026-12-18
 
 ### Changed
