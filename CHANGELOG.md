@@ -6,6 +6,11 @@ All notable changes to `kotachi` are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Upgraded `io.pfaulabs:deslop-jvm-core` to `0.1.4` (hardened TOML/bytecode/resource scanners and JSpecify
+  `@NullMarked` API nullability).
+
 ### Fixed
 
 - `kotachi fix`: always restore modified files on disk when every candidate fix fails compilation, and replace
