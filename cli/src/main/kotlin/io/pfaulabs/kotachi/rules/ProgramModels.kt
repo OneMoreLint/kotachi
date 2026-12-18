@@ -83,7 +83,7 @@ internal fun Program.customAnnotations(decl: Decl): List<String> {
 }
 
 internal fun Program.metaAnnotationsOf(annotation: AnnotationFact): Iterable<String> {
-    val mode = models.metaAnnotationMode() ?: MetaAnnotationMode.ALL
+    val mode = models.metaAnnotationMode()
     if (mode == MetaAnnotationMode.OFF) {
         return emptyList()
     }
