@@ -289,7 +289,7 @@ data class Ref(
             return cmp
         }
 
-        cmp = compareNullable(from, other.from)
+        cmp = compareValues(from, other.from)
         if (cmp != 0) {
             return cmp
         }
@@ -309,7 +309,7 @@ data class Ref(
             return cmp
         }
 
-        cmp = compareNullable(argOf, other.argOf)
+        cmp = compareValues(argOf, other.argOf)
         if (cmp != 0) {
             return cmp
         }
@@ -319,7 +319,7 @@ data class Ref(
             return cmp
         }
 
-        return compareNullable(statement, other.statement)
+        return compareValues(statement, other.statement)
     }
 }
 
@@ -396,13 +396,6 @@ data class Stub(
     val classComments: List<String> = emptyList(),
 )
 
-private fun <T : Comparable<T>> compareNullable(a: T?, b: T?): Int = when {
-    a === b -> 0
-    a == null -> -1
-    b == null -> 1
-    else -> a.compareTo(b)
-}
-
 private inline fun <T> compareList(a: List<T>, b: List<T>, compare: (T, T) -> Int): Int {
     val common = minOf(a.size, b.size)
     for (i in 0 until common) {
@@ -436,7 +429,7 @@ private fun compareArg(a: Arg, b: Arg): Int {
         return cmp
     }
 
-    return compareNullable(a.forwards, b.forwards)
+    return compareValues(a.forwards, b.forwards)
 }
 
 private fun compareFrame(a: Frame, b: Frame): Int {
@@ -445,7 +438,7 @@ private fun compareFrame(a: Frame, b: Frame): Int {
         return cmp
     }
 
-    cmp = compareNullable(a.callee, b.callee)
+    cmp = compareValues(a.callee, b.callee)
     if (cmp != 0) {
         return cmp
     }
@@ -455,7 +448,7 @@ private fun compareFrame(a: Frame, b: Frame): Int {
         return cmp
     }
 
-    cmp = compareNullable(a.dispatcher, b.dispatcher)
+    cmp = compareValues(a.dispatcher, b.dispatcher)
     if (cmp != 0) {
         return cmp
     }
@@ -475,5 +468,5 @@ private fun compareFrame(a: Frame, b: Frame): Int {
         return cmp
     }
 
-    return compareNullable(a.pos, b.pos)
+    return compareValues(a.pos, b.pos)
 }

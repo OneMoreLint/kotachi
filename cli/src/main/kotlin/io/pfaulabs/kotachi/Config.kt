@@ -87,8 +87,8 @@ internal data class Config(
         }
 
         /** Loads built-in and user-configured [LibraryModels] for [root]. */
-        fun resolveModels(root: Path, config: Config, source: String = config.source): LibraryModels = try {
-            val mode = MetaAnnotationMode.parse(config.metaAnnotations, source)
+        fun resolveModels(root: Path, config: Config): LibraryModels = try {
+            val mode = MetaAnnotationMode.parse(config.metaAnnotations, config.source)
             LibraryModels.load(
                 root,
                 TreeSet(config.disableModels),
@@ -98,9 +98,9 @@ internal data class Config(
                 mode,
             )
         } catch (e: ModelException) {
-            throw ToolError(e.message ?: "$source: invalid library model configuration", e)
+            throw ToolError(e.message ?: "${config.source}: invalid library model configuration", e)
         } catch (e: TomlParseException) {
-            throw ToolError(e.message ?: "$source: invalid TOML in library model file", e)
+            throw ToolError(e.message ?: "${config.source}: invalid TOML in library model file", e)
         }
 
         fun compileGlob(glob: String, source: String = CONFIG_FILE): PathMatcher = try {

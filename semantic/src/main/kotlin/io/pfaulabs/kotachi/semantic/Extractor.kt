@@ -40,9 +40,6 @@ data class NullWarning(val pos: Pos, val factory: String, val guard: Pos? = null
 /** What the compiler says about the program, without its facts. */
 data class Diagnosis(val errors: List<CompilerError>, val warnings: List<NullWarning>)
 
-/** Compiler warnings about null handling that a type rules out, by the compiler's name. */
-val NULL_WARNINGS: Set<String> = NullWarnings.ALL
-
 sealed interface ExtractionResult {
     data class Ok(val facts: ProgramFacts, val notes: List<String>, val warnings: List<NullWarning> = emptyList()) :
         ExtractionResult
@@ -111,7 +108,7 @@ class Extractor(
         }
     }
 
-    /** Compiles the program (or only [onlyUnits] when given) and reports its errors and [NULL_WARNINGS]. */
+    /** Compiles the program (or only [onlyUnits] when given) and reports its errors and [NullWarnings.ALL]. */
     fun diagnose(onlyUnits: Set<String>? = null): Diagnosis {
         if (onlyUnits != null && onlyUnits.isEmpty()) {
             return Diagnosis(emptyList(), emptyList())
@@ -323,7 +320,7 @@ internal class FileWalker(
                 val range = diagnostic.textRanges.firstOrNull() ?: diagnostic.psi.textRange
                 val at = sourceIndex.pos(file, range.startOffset, range.endOffset)
                 when {
-                    diagnostic.severity != KaSeverity.ERROR -> if (diagnostic.factoryName in NULL_WARNINGS) {
+                    diagnostic.severity != KaSeverity.ERROR -> if (diagnostic.factoryName in NullWarnings.ALL) {
                         val guard = deadGuard(diagnostic.psi)?.let { sourceIndex.pos(it) }
                         warnings += NullWarning(at, diagnostic.factoryName, guard)
                     }

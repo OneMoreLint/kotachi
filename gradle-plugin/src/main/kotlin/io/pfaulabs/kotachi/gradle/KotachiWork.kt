@@ -9,7 +9,6 @@ import org.gradle.workers.WorkParameters
 import java.io.File
 import java.io.ObjectOutputStream
 import java.net.URLClassLoader
-import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Runs the analyzer in a Gradle worker process and writes its [io.pfaulabs.kotachi.api.Outcome]
@@ -48,13 +47,13 @@ internal abstract class KotachiWork : WorkAction<KotachiWork.Parameters> {
     }
 
     private companion object {
-        val cached = AtomicReference<CachedEngine?>()
+        private var cached: CachedEngine? = null
 
         /** The analyzer of the install whose classpath jar is [classpath]; a rebuilt install loads anew. */
         @Synchronized
         fun engine(classpath: File): Engine {
             val key = cacheKey(classpath)
-            val current = cached.get()
+            val current = cached
             if (current != null && current.key == key) {
                 return current.engine
             }
@@ -63,12 +62,14 @@ internal abstract class KotachiWork : WorkAction<KotachiWork.Parameters> {
             val loader = URLClassLoader(
                 "kotachi",
                 arrayOf(classpath.toURI().toURL()),
-                ApiOnly(Engine::class.java.classLoader),
+                ApiOnly(),
             )
             var kept = false
             val engine = try {
                 val created = loader.loadClass(Engine.IMPLEMENTATION).getConstructor().newInstance() as Engine
-                cached.getAndSet(CachedEngine(key, loader, created))?.loader?.close()
+                val previous = cached
+                cached = CachedEngine(key, loader, created)
+                previous?.loader?.close()
                 kept = true
                 created
             } finally {
@@ -93,10 +94,11 @@ internal abstract class KotachiWork : WorkAction<KotachiWork.Parameters> {
     }
 }
 
-private data class CachedEngine(val key: String, val loader: URLClassLoader, val engine: Engine)
+private class CachedEngine(val key: String, val loader: URLClassLoader, val engine: Engine)
 
 /** The parent of the analyzer's class loader: the JDK, and the API package from this plugin. */
-private class ApiOnly(private val api: ClassLoader) : ClassLoader("kotachi-api", getPlatformClassLoader()) {
+private class ApiOnly : ClassLoader("kotachi-api", getPlatformClassLoader()) {
+    private val api: ClassLoader = Engine::class.java.classLoader
     override fun loadClass(name: String, resolve: Boolean): Class<*> {
         if (name.startsWith(API_PACKAGE)) {
             val loaded = api.loadClass(name)

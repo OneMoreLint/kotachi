@@ -171,7 +171,7 @@ internal fun check(options: Options, out: PrintStream, err: PrintStream = System
 }
 
 internal sealed interface Analysis {
-    /** [warnings] are the compiler's [NULL_WARNINGS], for `kotachi fix` to tell its own from those already there. */
+    /** [warnings] are the compiler's `NullWarnings.ALL`, for `kotachi fix` to tell its own from those already there. */
     data class Done(val program: Program, val triaged: Triaged, val warnings: List<NullWarning>) : Analysis
 
     /** The project does not analyze cleanly; [report] is what goes to stderr. */
@@ -190,7 +190,7 @@ internal fun analyze(
     System.getenv("KOTACHI_DUMP_MODEL")?.takeIf { it.isNotBlank() }?.let { file ->
         Files.writeString(Path.of(file), PRETTY.encodeToString(ProjectModel.serializer(), loaded.model) + "\n")
     }
-    val models = Config.resolveModels(Path.of(loaded.model.root), config, config.source)
+    val models = Config.resolveModels(Path.of(loaded.model.root), config)
     val extractor = Extractor(loaded.model, jdkOf(loaded), semanticModels = models.semanticModels())
     val extracted = when (val result = extractor.extract()) {
         is ExtractionResult.Ok -> {

@@ -1,7 +1,8 @@
 package io.pfaulabs.kotachi.semantic
 
 import io.pfaulabs.deslop.jvm.scan.ExternalResourceScanner
-import java.nio.file.Files
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
 import java.util.TreeSet
 import kotlin.io.path.writeText
 import kotlin.math.sign
@@ -93,36 +94,26 @@ class SemanticHelpersTest {
     }
 
     @Test
-    fun `isScannedResource ignores uppercase binary extensions and missing paths`() {
-        val dir = Files.createTempDirectory("kotachi-resource-test")
-        try {
-            val upperPng = dir.resolve("icon.PNG").also { it.writeText("fake") }
-            val upperJpg = dir.resolve("photo.JPG").also { it.writeText("fake") }
-            val configXml = dir.resolve("config.XML").also { it.writeText("<root/>") }
-            val missing = dir.resolve("does-not-exist.xml")
+    fun `isScannedResource ignores uppercase binary extensions and missing paths`(@TempDir dir: Path) {
+        val upperPng = dir.resolve("icon.PNG").also { it.writeText("fake") }
+        val upperJpg = dir.resolve("photo.JPG").also { it.writeText("fake") }
+        val configXml = dir.resolve("config.XML").also { it.writeText("<root/>") }
+        val missing = dir.resolve("does-not-exist.xml")
 
-            assertFalse(isScannedResource(upperPng))
-            assertFalse(isScannedResource(upperJpg))
-            assertTrue(isScannedResource(configXml))
-            assertFalse(isScannedResource(missing))
-        } finally {
-            dir.toFile().deleteRecursively()
-        }
+        assertFalse(isScannedResource(upperPng))
+        assertFalse(isScannedResource(upperJpg))
+        assertTrue(isScannedResource(configXml))
+        assertFalse(isScannedResource(missing))
     }
 
     @Test
-    fun `realOrNormalized resolves existing paths and normalizes missing ones`() {
-        val dir = Files.createTempDirectory("kotachi-path-test")
-        try {
-            val file = dir.resolve("sample.kt").also { it.writeText("val x = 1") }
-            val expectedReal = file.toRealPath()
-            assertEquals(expectedReal, file.realOrNormalized())
+    fun `realOrNormalized resolves existing paths and normalizes missing ones`(@TempDir dir: Path) {
+        val file = dir.resolve("sample.kt").also { it.writeText("val x = 1") }
+        val expectedReal = file.toRealPath()
+        assertEquals(expectedReal, file.realOrNormalized())
 
-            val missing = dir.resolve("sub/../missing.kt")
-            assertEquals(missing.toAbsolutePath().normalize(), missing.realOrNormalized())
-        } finally {
-            dir.toFile().deleteRecursively()
-        }
+        val missing = dir.resolve("sub/../missing.kt")
+        assertEquals(missing.toAbsolutePath().normalize(), missing.realOrNormalized())
     }
 
     @Test
