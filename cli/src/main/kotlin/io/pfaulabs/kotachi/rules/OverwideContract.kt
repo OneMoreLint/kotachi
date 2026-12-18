@@ -5,7 +5,6 @@ import io.pfaulabs.kotachi.semantic.DeclKind
 import io.pfaulabs.kotachi.semantic.RECEIVER_ARG
 import io.pfaulabs.kotachi.semantic.Ref
 import io.pfaulabs.kotachi.semantic.RefKind
-import java.util.TreeMap
 import java.util.TreeSet
 
 /**
@@ -14,7 +13,7 @@ import java.util.TreeSet
  * `?.`/`?:`/null check on it inside the function is dead. The same goes for a nullable extension
  * receiver and for the constructor parameters of a final class.
  */
-object OverwideContract : Rule {
+internal object OverwideContract : Rule {
     override val meta = RuleMeta(
         name = "overwide-contract",
         category = "Overwide interfaces",
@@ -29,32 +28,63 @@ object OverwideContract : Rule {
 
     /** References that construct a class where kotachi cannot see the arguments. */
     private val CLASS_ESCAPES = setOf(RefKind.SUPERTYPE, RefKind.DELEGATE)
+    private val FIXED_SIGNATURE_FLAGS = setOf("open", "expect", "actual", "external", "operator", "main")
     private val KOTLIN_PACKAGES = Regex("""\bkotlin\.(collections\.)?(?=[A-Z])""")
 
+    private class Candidate(val decl: Decl, val calls: List<Ref>, val slots: List<Int>)
+
+    private data class SlotKey(val declKey: String, val slot: Int) : Comparable<SlotKey> {
+        override fun compareTo(other: SlotKey): Int = compareValuesBy(this, other, { it.declKey }, { it.slot })
+    }
+
     override fun check(program: Program): List<Finding> {
-        val candidates = TreeMap<String, List<Ref>>()
+        val candidates = collectCandidates(program)
+        val overwide = propagateOverwide(candidates)
+        return candidates.flatMap { candidate ->
+            candidate.slots
+                .filter { SlotKey(candidate.decl.key, it) in overwide }
+                .map { finding(program, candidate.decl, it, candidate.calls) }
+        }
+    }
+
+    private fun collectCandidates(program: Program): List<Candidate> {
+        val candidates = ArrayList<Candidate>()
         for (decl in program.decls.values) {
-            val calls = if (isCandidate(program, decl)) callsOf(program, decl) else null
-            if (calls != null && calls.any { !program.isTestRef(it) }) {
-                candidates[decl.key] = calls
+            if (!isCandidate(program, decl)) {
+                continue
+            }
+
+            val calls = callsOf(program, decl) ?: continue
+            if (calls.none { !program.isTestRef(it) }) {
+                continue
+            }
+
+            val nullableSlots = slots(program, decl)
+            if (nullableSlots.isNotEmpty()) {
+                candidates += Candidate(decl, calls, nullableSlots)
             }
         }
 
-        // A parameter that only forwards one already found overwide is non-null once that one is fixed,
-        // so the function holding the null handling is found too: repeat until nothing changes.
-        val overwide = TreeSet<String>()
+        return candidates
+    }
+
+    // A parameter that only forwards one already found overwide is non-null once that one is fixed,
+    // so the function holding the null handling is found too: repeat until nothing changes.
+    private fun propagateOverwide(candidates: List<Candidate>): Set<SlotKey> {
+        val overwide = TreeSet<SlotKey>()
         do {
             val before = overwide.size
-            for ((key, calls) in candidates) {
-                val decl = program.decls.getValue(key)
-                slots(program, decl).filter { neverPassedNull(calls, it, overwide) }.forEach { overwide += "$key#$it" }
+            for (candidate in candidates) {
+                for (slot in candidate.slots) {
+                    val key = SlotKey(candidate.decl.key, slot)
+                    if (key !in overwide && neverPassedNull(candidate.calls, slot, overwide)) {
+                        overwide += key
+                    }
+                }
             }
         } while (overwide.size > before)
 
-        return candidates.flatMap { (key, calls) ->
-            val decl = program.decls.getValue(key)
-            slots(program, decl).filter { "$key#$it" in overwide }.map { finding(program, decl, it, calls) }
-        }
+        return overwide
     }
 
     /** Nullable parameters, by index, and [RECEIVER_ARG] for a nullable extension receiver. */
@@ -68,10 +98,9 @@ object OverwideContract : Rule {
 
     /** A `var` constructor property may be set to null after construction. */
     private fun isMutableProperty(program: Program, decl: Decl, name: String): Boolean =
-        program.children[decl.key].orEmpty().mapNotNull { program.decls[it] }
-            .any { it.name == name && "ctor-property" in it.flags && "var" in it.flags }
+        program.childDecls(decl.key).any { it.name == name && it.isCtorProperty && "var" in it.flags }
 
-    private fun neverPassedNull(calls: List<Ref>, slot: Int, overwide: Set<String>): Boolean {
+    private fun neverPassedNull(calls: List<Ref>, slot: Int, overwide: Set<SlotKey>): Boolean {
         val passed = calls.map { call -> call.args.filter { it.param == slot } }
         // A call that leaves out the parameter uses its default, which may be null.
         if (passed.any { it.isEmpty() }) {
@@ -79,8 +108,11 @@ object OverwideContract : Rule {
         }
 
         return calls.zip(passed).all { (call, args) ->
+            val from = call.from
             args.none { arg ->
-                arg.nullLiteral || (arg.nullable && "${call.from}#${arg.forwards}" !in overwide)
+                val forwards = arg.forwards
+                val forwardedOverwide = from != null && forwards != null && SlotKey(from, forwards) in overwide
+                arg.nullLiteral || (arg.nullable && !forwardedOverwide)
             }
         }
     }
@@ -101,10 +133,12 @@ object OverwideContract : Rule {
 
     /** Not fixed by a supertype, nor open for overriders. */
     private fun isSignatureOwn(program: Program, decl: Decl): Boolean {
-        val fixed = listOf("override", "open", "abstract", "expect", "actual", "external", "operator", "main")
-        val parent = decl.parent?.let { program.decls[it] }
-        return fixed.none { it in decl.flags } && program.overriders[decl.key].orEmpty().isEmpty() &&
-            parent?.kind != DeclKind.INTERFACE
+        if (decl.isOverride || decl.isAbstract || decl.flags.any { it in FIXED_SIGNATURE_FLAGS }) {
+            return false
+        }
+
+        return program.overriders[decl.key].orEmpty().isEmpty() &&
+            program.parentOf(decl)?.kind != DeclKind.INTERFACE
     }
 
     private fun isCandidate(program: Program, decl: Decl): Boolean {
@@ -118,7 +152,7 @@ object OverwideContract : Rule {
             return false
         }
 
-        if (program.isTest(decl) || program.isGenerated(decl) || program.isOutsideApi(decl)) {
+        if (!program.isProduction(decl) || program.isOutsideApi(decl)) {
             return false
         }
 
@@ -127,8 +161,7 @@ object OverwideContract : Rule {
         }
 
         // A framework may call or construct it, or fill its constructor properties.
-        val properties = program.children[decl.key].orEmpty().mapNotNull { program.decls[it] }
-            .filter { "ctor-property" in it.flags }
+        val properties = program.childDecls(decl.key).filter { it.isCtorProperty }
         if (program.hasFrameworkAnnotation(decl) || properties.any { program.hasFrameworkAnnotation(it) }) {
             return false
         }

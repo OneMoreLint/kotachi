@@ -10,7 +10,7 @@ import java.util.TreeSet
  * and the property suggests state that nothing depends on. `x += 1` and `x++` count as
  * assignments only; their implicit read feeds the assignment itself (see [Program.reads]).
  */
-object WriteOnlyState : Rule {
+internal object WriteOnlyState : Rule {
     override val meta = RuleMeta(
         name = "write-only-state",
         category = "State",
@@ -22,9 +22,7 @@ object WriteOnlyState : Rule {
 
     /** The value may be read through something other than a reference: a setter, a delegate, an overrider. */
     private val INDIRECT_FLAGS = setOf(
-        "override",
         "open",
-        "abstract",
         "delegated",
         "custom-getter",
         "custom-setter",
@@ -94,10 +92,6 @@ object WriteOnlyState : Rule {
     private fun removable(decl: Decl, writes: List<Ref>): Boolean =
         decl.extent != null && "pure-initializer" in decl.flags && writes.all { it.statement != null }
 
-    /** An interface property is stored, and read, by its implementations. */
-    private fun readThroughOverride(program: Program, decl: Decl): Boolean =
-        decl.modality == "abstract" || program.overriders[decl.key].orEmpty().isNotEmpty()
-
     /**
      * Serializers, ORMs, and field-binding annotations read the properties they mark. A dependency
      * injector (`instantiated_annotations`) only constructs its classes; it reads their state no more
@@ -110,11 +104,12 @@ object WriteOnlyState : Rule {
         val cfg = program.models.config()
         val annos = program.models.annotations()
 
-        val propBound = program.hasMatchingAnnotation(decl, roots.bindingAnnotations()) ||
-            program.hasMatchingAnnotation(decl, roots.entryAnnotations()) ||
-            program.hasMatchingAnnotation(decl, annos.lifecycleAnnotations()) ||
-            program.hasMatchingAnnotation(decl, cfg.fieldAnnotations()) ||
-            program.hasMatchingAnnotation(decl, bp.fieldDiAnnotations()) ||
+        val propBound = program.hasAnyAnnotation(
+            decl,
+            roots.bindingAnnotations(),
+            roots.entryAnnotations(),
+            annos.lifecycleAnnotations(),
+        ) || program.hasAnyAnnotation(decl, cfg.fieldAnnotations(), bp.fieldDiAnnotations()) ||
             program.hasRuntimeProjectAnnotation(decl)
         if (propBound) {
             return true
@@ -122,14 +117,13 @@ object WriteOnlyState : Rule {
 
         val reflectiveUnit = program.hasReflectiveSerializer(decl.unit)
         return program.ancestors(decl).any { owner ->
-            program.hasMatchingAnnotation(owner, reflection.serializerTypeAnnotations()) ||
-                program.hasMatchingAnnotation(owner, bp.entityAnnotations()) ||
-                program.hasMatchingAnnotation(owner, cfg.annotations()) ||
+            program.hasAnyAnnotation(owner, reflection.serializerTypeAnnotations()) ||
+                program.hasAnyAnnotation(owner, bp.entityAnnotations(), cfg.annotations()) ||
                 program.hasRuntimeProjectAnnotation(owner) ||
                 (
                     reflectiveUnit && (
                         "java.io.Serializable" in program.supertypeFqNames(owner) ||
-                            program.hasMatchingAnnotation(owner, roots.entryAnnotations())
+                            program.hasAnyAnnotation(owner, roots.entryAnnotations())
                         )
                     )
         }
@@ -145,7 +139,7 @@ object WriteOnlyState : Rule {
         val queue = ArrayDeque<String>()
         for (decl in program.decls.values) {
             for (param in decl.params) {
-                if (program.hasMatchingParamAnnotation(param, payloadAnnos)) {
+                if (param.annotationUses.any { program.annotationMatches(it) { fq -> fq in payloadAnnos } }) {
                     enqueueTypeNames(program, param.type, payloadTypes, queue)
                 }
             }
@@ -179,7 +173,7 @@ object WriteOnlyState : Rule {
         queue: ArrayDeque<String>,
     ) {
         for (typeDecl in program.declsByFqName[fq].orEmpty()) {
-            if (typeDecl.kind !in TYPE_KINDS) {
+            if (!typeDecl.isType) {
                 continue
             }
 
@@ -189,21 +183,20 @@ object WriteOnlyState : Rule {
                 }
             }
 
-            program.children[typeDecl.key].orEmpty()
-                .mapNotNull { program.decls[it] }
+            program.childDecls(typeDecl.key)
                 .filter { it.kind == DeclKind.PROPERTY }
                 .forEach { enqueueTypeNames(program, it.returnType, payloadTypes, queue) }
         }
     }
 
     private fun isCandidate(program: Program, decl: Decl, payloadTypes: Set<String>): Boolean {
-        val eligibleProp = decl.kind == DeclKind.PROPERTY && "var" in decl.flags &&
-            decl.flags.none { it in INDIRECT_FLAGS }
-        if (!eligibleProp || readThroughOverride(program, decl) || readByFramework(program, decl)) {
+        val indirect = decl.isOverride || decl.isAbstract || decl.flags.any { it in INDIRECT_FLAGS }
+        val eligibleProp = decl.kind == DeclKind.PROPERTY && "var" in decl.flags && !indirect
+        if (!eligibleProp || program.overriders[decl.key].orEmpty().isNotEmpty() || readByFramework(program, decl)) {
             return false
         }
 
-        if (program.isTest(decl) || program.isGenerated(decl) || program.isOutsideApi(decl)) {
+        if (!program.isProduction(decl) || program.isOutsideApi(decl)) {
             return false
         }
 
@@ -215,9 +208,9 @@ object WriteOnlyState : Rule {
     }
 
     private fun isExcludedOwner(program: Program, decl: Decl, payloadTypes: Set<String>): Boolean {
-        val parent = decl.parent?.let { program.decls[it] } ?: return false
+        val parent = program.parentOf(decl) ?: return false
         // A data class reads its constructor properties in equals, hashCode, toString and componentN.
-        val isDataCtorProp = "data" in parent.flags && "ctor-property" in decl.flags
+        val isDataCtorProp = "data" in parent.flags && decl.isCtorProperty
         return isDataCtorProp || parent.fqName in payloadTypes || parent.key in program.nativeVisible
     }
 }

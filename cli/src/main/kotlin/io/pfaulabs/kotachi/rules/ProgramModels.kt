@@ -5,38 +5,66 @@ import io.pfaulabs.deslop.jvm.model.MetaAnnotationMode
 import io.pfaulabs.kotachi.semantic.AnnotationFact
 import io.pfaulabs.kotachi.semantic.Decl
 import io.pfaulabs.kotachi.semantic.DeclKind
-import io.pfaulabs.kotachi.semantic.Param
 import java.util.TreeSet
 
-fun Program.isInertAnnotationName(fqName: String): Boolean {
-    val annos = models.annotations()
-    if (annos.lifecycleAnnotations().matches(fqName)) {
+internal fun Program.hasReflectiveSerializer(unitId: String): Boolean = reflectiveUnitCache.getOrPut(unitId) {
+    val unit = units[unitId] ?: return@getOrPut false
+    models.hasReflectiveSerializer(unit.externalArtifacts, unit.libraries)
+}
+
+internal fun Program.hasDiContainer(unitId: String): Boolean = diUnitCache.getOrPut(unitId) {
+    val unit = units[unitId] ?: return@getOrPut false
+    models.hasDiContainer(unit.externalArtifacts, unit.libraries)
+}
+
+internal fun Program.hasRuntimeProjectAnnotation(decl: Decl): Boolean =
+    runtimeProjectAnnotations.isNotEmpty() && decl.annotationUses.any { it.fqName in runtimeProjectAnnotations }
+
+/** True when [decl] carries a framework annotation from [LibraryModels] or a runtime-inspected project one. */
+internal fun Program.hasFrameworkAnnotation(decl: Decl): Boolean =
+    hasRuntimeProjectAnnotation(decl) || decl.annotationUses.any { matchesAnyModelAnnotation(it) }
+
+/**
+ * True when [decl], its enclosing type, or any supertype in its hierarchy carries an annotation
+ * listed in `[reflection] proxy_type_annotations` (including meta-annotations).
+ */
+internal fun Program.hasProxyTypeAnnotation(decl: Decl): Boolean {
+    val proxyAnnos = models.reflection().proxyTypeAnnotations()
+    if (proxyAnnos.isEmpty()) {
         return false
     }
 
-    return annos.inertAnnotations().matches(fqName) || annos.inertPackages().matches(fqName)
+    if (hasAnyAnnotation(decl, proxyAnnos)) {
+        return true
+    }
+
+    val owners = if (decl.isType) listOf(decl) else ancestors(decl).filter { it.isType }
+    return owners.any { owner ->
+        hasAnyAnnotation(owner, proxyAnnos) ||
+            supertypeFqNames(owner).any { supFq ->
+                declsByFqName[supFq].orEmpty().any { hasAnyAnnotation(it, proxyAnnos) }
+            }
+    }
 }
 
-fun Program.hasMatchingAnnotation(decl: Decl, matcher: FqMatcher): Boolean =
-    !matcher.isEmpty() && decl.annotationUses.any { annotationMatchesAny(it, matcher) }
+internal fun Program.hasAnyAnnotation(decl: Decl, vararg matchers: FqMatcher): Boolean =
+    decl.annotationUses.isNotEmpty() && matchers.any { matcher ->
+        !matcher.isEmpty() && decl.annotationUses.any { annotationMatches(it, matcher::matches) }
+    }
 
-fun Program.hasMatchingAnnotation(decl: Decl, targets: Set<String>): Boolean =
-    targets.isNotEmpty() && decl.annotationUses.any { annotationMatchesAny(it, targets) }
+internal fun Program.hasAnyAnnotation(decl: Decl, vararg targetSets: Set<String>): Boolean =
+    decl.annotationUses.isNotEmpty() && targetSets.any { targets ->
+        targets.isNotEmpty() && decl.annotationUses.any { a -> annotationMatches(a) { it in targets } }
+    }
 
-fun Program.annotationMatchesAny(annotation: AnnotationFact, matcher: FqMatcher): Boolean =
-    matcher.matches(annotation.fqName) || metaAnnotationsOf(annotation).any { matcher.matches(it) }
-
-fun Program.annotationMatchesAny(annotation: AnnotationFact, targets: Set<String>): Boolean =
-    annotation.fqName in targets || metaAnnotationsOf(annotation).any { it in targets }
-
-fun Program.hasMatchingParamAnnotation(param: Param, targets: Set<String>): Boolean =
-    targets.isNotEmpty() && param.annotationUses.any { annotationMatchesAny(it, targets) }
+internal inline fun Program.annotationMatches(annotation: AnnotationFact, matches: (String) -> Boolean): Boolean =
+    matches(annotation.fqName) || metaAnnotationsOf(annotation).any(matches)
 
 /**
  * Unrecognized non-inert annotations on [decl] that are not already modeled by [LibraryModels]
  * (excluding inert packages, telemetry, validation, and `proxy_type_annotations`).
  */
-fun Program.customAnnotations(decl: Decl): List<String> {
+internal fun Program.customAnnotations(decl: Decl): List<String> {
     if (decl.annotationUses.isEmpty()) {
         return emptyList()
     }
@@ -54,60 +82,60 @@ fun Program.customAnnotations(decl: Decl): List<String> {
     return found.toList()
 }
 
-internal fun Program.hasKnownModelAnnotation(decl: Decl): Boolean =
-    decl.annotationUses.any { matchesAnyModelAnnotation(it) }
-
-internal fun Program.metaAnnotationsOf(annotation: AnnotationFact): Iterable<String> =
-    when (models.metaAnnotationMode() ?: MetaAnnotationMode.ALL) {
-        MetaAnnotationMode.OFF -> emptyList()
-        MetaAnnotationMode.ALL -> annotation.metaAnnotations
-        MetaAnnotationMode.PROJECT -> projectMetaClosure(annotation.fqName).filter { it != annotation.fqName }
+internal fun Program.metaAnnotationsOf(annotation: AnnotationFact): Iterable<String> {
+    val mode = models.metaAnnotationMode() ?: MetaAnnotationMode.ALL
+    if (mode == MetaAnnotationMode.OFF) {
+        return emptyList()
     }
 
-private fun Program.projectMetaClosure(startFq: String): Set<String> = projectMetaCache.getOrPut(startFq) {
-    val startDecl = declsByFqName[startFq]?.firstOrNull { it.kind == DeclKind.ANNOTATION_CLASS }
-    if (startDecl == null || startDecl.annotationUses.isEmpty()) {
-        return@getOrPut setOf(startFq)
+    if (mode == MetaAnnotationMode.ALL) {
+        return annotation.metaAnnotations
     }
 
-    val visited = TreeSet<String>()
-    val queue = ArrayDeque<String>()
-    visited += startFq
-    queue.addLast(startFq)
-    while (queue.isNotEmpty()) {
-        val cur = queue.removeFirst()
-        val decl = declsByFqName[cur]?.firstOrNull { it.kind == DeclKind.ANNOTATION_CLASS } ?: continue
-        for (meta in decl.annotationUses) {
-            val mfq = meta.fqName
-            if (!mfq.startsWith("kotlin.annotation.") && !mfq.startsWith("java.lang.annotation.") &&
-                visited.add(mfq)
-            ) {
-                queue.addLast(mfq)
+    return projectMetaCache.getOrPut(annotation.fqName) {
+        val startFq = annotation.fqName
+        val visited = TreeSet<String>()
+        val queue = ArrayDeque<String>()
+        queue.addLast(startFq)
+        while (queue.isNotEmpty()) {
+            val decl = declsByFqName[queue.removeFirst()]?.firstOrNull { it.kind == DeclKind.ANNOTATION_CLASS }
+            for (meta in decl?.annotationUses.orEmpty()) {
+                val mfq = meta.fqName
+                val isStd = mfq.startsWith("kotlin.annotation.") || mfq.startsWith("java.lang.annotation.")
+                if (!isStd && mfq != startFq && visited.add(mfq)) {
+                    queue.addLast(mfq)
+                }
             }
         }
-    }
 
-    visited
+        visited
+    }
 }
 
-private fun Program.matchesAnyModelAnnotation(a: AnnotationFact): Boolean {
+internal fun Program.matchesAnyModelAnnotation(annotation: AnnotationFact): Boolean {
     val roots = models.roots()
     val reflection = models.reflection()
     val cfg = models.config()
     val bp = models.boilerplate()
     val annos = models.annotations()
-    return annotationMatchesAny(a, roots.entryAnnotations()) ||
-        annotationMatchesAny(a, roots.instantiatedAnnotations()) ||
-        annotationMatchesAny(a, roots.bindingAnnotations()) ||
-        annotationMatchesAny(a, reflection.serializerTypeAnnotations()) ||
-        annotationMatchesAny(a, reflection.proxyTypeAnnotations()) ||
-        annotationMatchesAny(a, cfg.annotations()) ||
-        annotationMatchesAny(a, cfg.fieldAnnotations()) ||
-        annotationMatchesAny(a, cfg.namedComponentAnnotations()) ||
-        annotationMatchesAny(a, cfg.propertyRefAnnotations()) ||
-        annotationMatchesAny(a, bp.entityAnnotations()) ||
-        annotationMatchesAny(a, bp.beanAnnotations()) ||
-        annotationMatchesAny(a, bp.fieldDiAnnotations()) ||
-        annotationMatchesAny(a, models.test().mockAnnotations()) ||
-        annotationMatchesAny(a, annos.lifecycleAnnotations())
+    val matchers = listOf(
+        roots.entryAnnotations(),
+        roots.instantiatedAnnotations(),
+        roots.bindingAnnotations(),
+        reflection.serializerTypeAnnotations(),
+        reflection.proxyTypeAnnotations(),
+        annos.lifecycleAnnotations(),
+    )
+    val targetSets = listOf(
+        cfg.annotations(),
+        cfg.fieldAnnotations(),
+        cfg.namedComponentAnnotations(),
+        cfg.propertyRefAnnotations(),
+        bp.entityAnnotations(),
+        bp.beanAnnotations(),
+        bp.fieldDiAnnotations(),
+        models.test().mockAnnotations(),
+    )
+    return matchers.any { !it.isEmpty() && annotationMatches(annotation, it::matches) } ||
+        targetSets.any { targets -> targets.isNotEmpty() && annotationMatches(annotation) { it in targets } }
 }

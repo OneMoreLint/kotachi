@@ -1,8 +1,11 @@
 package io.pfaulabs.kotachi.api;
 
 import java.io.Serializable;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 
 /**
  * What {@code kotachi.toml} holds, from the {@code kotachi { }} block in settings. A null value is a
@@ -30,4 +33,19 @@ public record Configuration(
     String metaAnnotations
 ) implements Serializable {
     private static final long serialVersionUID = 1L;
+
+    public Configuration {
+        only = copyList(only);
+        ignore = copyList(ignore);
+        exclude = copyList(exclude);
+        excludePaths = copyList(excludePaths);
+        rules = rules == null ? null : Collections.unmodifiableMap(new TreeMap<>(rules));
+        disableModels = copyList(disableModels);
+        modelFiles = copyList(modelFiles);
+    }
+
+    // Gradle 8's configuration cache cannot deserialize List.copyOf() (ImmutableCollections$ListN).
+    private static List<String> copyList(List<String> items) {
+        return items == null ? null : Collections.unmodifiableList(new ArrayList<>(items));
+    }
 }

@@ -1,18 +1,20 @@
 package io.pfaulabs.kotachi
 
+import java.io.PrintStream
+
 /**
  * Progress lines on stderr, and only when stderr is a terminal. The launcher script tells
  * the JVM whether it is (`-Dkotachi.stderr.tty`), since Java cannot ask about stderr alone.
  */
-class Progress(private val enabled: Boolean) {
+internal class Progress(private val enabled: Boolean, private val err: PrintStream) {
     fun say(message: String) {
         if (enabled) {
-            System.err.println("kotachi: $message…")
+            err.println("kotachi: $message…")
         }
     }
 
     companion object {
-        fun fromEnvironment(): Progress = Progress(isTerminal("kotachi.stderr.tty"))
+        fun fromEnvironment(err: PrintStream): Progress = Progress(isTerminal("kotachi.stderr.tty"), err)
     }
 }
 

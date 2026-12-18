@@ -6,7 +6,9 @@ import io.pfaulabs.deslop.jvm.model.ModelException
 import io.pfaulabs.deslop.jvm.toml.TomlParseException
 import io.pfaulabs.deslop.jvm.toml.TomlReader
 import io.pfaulabs.kotachi.rules.Profile
+import io.pfaulabs.kotachi.rules.RULES
 import io.pfaulabs.kotachi.rules.ruleNamed
+import java.io.IOException
 import java.nio.file.FileSystems
 import java.nio.file.Path
 import java.nio.file.PathMatcher
@@ -16,15 +18,15 @@ import java.util.regex.PatternSyntaxException
 import kotlin.io.path.isRegularFile
 import kotlin.io.path.readText
 
-const val CONFIG_FILE = "kotachi.toml"
-private const val SETTINGS_BLOCK = "the kotachi { } block in settings"
+internal const val CONFIG_FILE = "kotachi.toml"
+internal const val SETTINGS_BLOCK = "the kotachi { } block in settings"
 
 /**
  * `kotachi.toml` at the build root. A strict subset of TOML: top-level keys, `[rules.<name>]`
  * tables, `[models]` file specs, and inline `[models.<section>]` overrides. Anything else,
  * including an unknown key, rule, pack, or model section, is an error rather than a silent default.
  */
-data class Config(
+internal data class Config(
     val profile: String? = null,
     val only: List<String>? = null,
     val ignore: List<String>? = null,
@@ -42,6 +44,8 @@ data class Config(
     val inlineModels: Map<String, Map<String, List<String>>> = emptyMap(),
     /** Inline `[models.<section>]` boolean flag overrides (`section.key -> value`). */
     val inlineModelFlags: Map<String, Boolean> = emptyMap(),
+    /** Where these settings came from, for error messages (`kotachi.toml` or Gradle settings). */
+    val source: String = CONFIG_FILE,
 ) {
     companion object {
         fun load(root: Path): Config {
@@ -50,7 +54,12 @@ data class Config(
                 return Config()
             }
 
-            return parse(file.readText(), CONFIG_FILE)
+            val text = try {
+                file.readText()
+            } catch (e: IOException) {
+                throw ToolError("cannot read $CONFIG_FILE: ${e.message}", e)
+            }
+            return parse(text, CONFIG_FILE)
         }
 
         fun parse(text: String, name: String): Config = try {
@@ -78,8 +87,8 @@ data class Config(
         }
 
         /** Loads built-in and user-configured [LibraryModels] for [root]. */
-        fun resolveModels(root: Path?, config: Config): LibraryModels = try {
-            val mode = MetaAnnotationMode.parse(config.metaAnnotations, CONFIG_FILE)
+        fun resolveModels(root: Path, config: Config): LibraryModels = try {
+            val mode = MetaAnnotationMode.parse(config.metaAnnotations, config.source)
             LibraryModels.load(
                 root,
                 TreeSet(config.disableModels),
@@ -89,9 +98,9 @@ data class Config(
                 mode,
             )
         } catch (e: ModelException) {
-            throw ToolError(e.message ?: "invalid library model configuration", e)
+            throw ToolError(e.message ?: "${config.source}: invalid library model configuration", e)
         } catch (e: TomlParseException) {
-            throw ToolError(e.message ?: "invalid TOML in library model file", e)
+            throw ToolError(e.message ?: "${config.source}: invalid TOML in library model file", e)
         }
 
         fun compileGlob(glob: String, source: String = CONFIG_FILE): PathMatcher = try {
@@ -104,13 +113,30 @@ data class Config(
     }
 }
 
+internal fun validateProfile(profile: String, source: String? = null) {
+    if (profile != "all" && Profile.entries.none { it.id == profile }) {
+        val prefix = if (source == null) "" else "$source: "
+        val valid = Profile.entries.joinToString(", ") { it.id }
+        throw ToolError("${prefix}unknown profile `$profile`; profiles are $valid and all")
+    }
+}
+
+internal fun validateRule(name: String, source: String? = null) {
+    if (ruleNamed(name) == null) {
+        val prefix = if (source == null) "" else "$source: "
+        val valid = RULES.joinToString(", ") { it.meta.name }
+        throw ToolError("${prefix}unknown rule `$name`; rules are $valid")
+    }
+}
+
 private class InlineModelAccumulator {
     val lists = TreeMap<String, MutableMap<String, List<String>>>()
     val flags = TreeMap<String, Boolean>()
 }
 
 private fun parseConfigEntries(text: String, name: String): Config {
-    var config = Config()
+    var config = Config(source = name)
+    val seenTopLevel = TreeSet<String>()
     val enabled = TreeMap<String, Boolean>()
     val modelFiles = ArrayList<String>()
     val inline = InlineModelAccumulator()
@@ -118,7 +144,13 @@ private fun parseConfigEntries(text: String, name: String): Config {
     for (entry in TomlReader.readEntries(text, name)) {
         val table = entry.table()
         when {
-            table.isEmpty() -> config = parseTopLevelEntry(config, entry, name)
+            table.isEmpty() -> {
+                if (!seenTopLevel.add(entry.key())) {
+                    throw ToolError("$name:${entry.line()}: duplicate config key `${entry.key()}`")
+                }
+
+                config = parseTopLevelEntry(config, entry, name)
+            }
 
             table.startsWith("rules.") -> parseRuleEntry(entry, name, enabled)
 
@@ -165,9 +197,7 @@ private fun parseRuleEntry(entry: TomlReader.Entry, name: String, enabled: Mutab
     val table = entry.table()
     val line = entry.line()
     val rule = unquoteRuleName(table.removePrefix("rules.").trim(), table, name, line)
-    if (ruleNamed(rule) == null) {
-        throw ToolError("$name:$line: unknown rule `$rule`")
-    }
+    validateRule(rule, "$name:$line")
 
     if (entry.key() != "enabled") {
         throw ToolError("$name:$line: unknown key `${entry.key()}` in [rules.$rule]; allowed: enabled")
@@ -212,15 +242,10 @@ private fun unquoteRuleName(raw: String, table: String, name: String, line: Int)
 }
 
 private fun checkConfigNames(config: Config, name: String) {
-    val profile = config.profile
-    if (profile != null && profile != "all" && Profile.entries.none { it.id == profile }) {
-        throw ToolError("$name: unknown profile `$profile`")
-    }
+    config.profile?.let { validateProfile(it, name) }
 
     for (rule in config.only.orEmpty() + config.ignore.orEmpty() + config.enabled.keys) {
-        if (ruleNamed(rule) == null) {
-            throw ToolError("$name: unknown rule `$rule`")
-        }
+        validateRule(rule, name)
     }
 
     for (glob in config.excludePaths) {

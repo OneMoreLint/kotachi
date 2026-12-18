@@ -2,30 +2,27 @@ package io.pfaulabs.kotachi
 
 import io.pfaulabs.kotachi.rules.Finding
 import io.pfaulabs.kotachi.rules.Program
-import io.pfaulabs.kotachi.rules.RULES
+import io.pfaulabs.kotachi.rules.ruleNamed
 import io.pfaulabs.kotachi.semantic.Directive
 import io.pfaulabs.kotachi.semantic.Pos
-import java.nio.file.Files
-import java.nio.file.Path
-import java.util.TreeMap
 import java.util.TreeSet
 
 /**
  * Something kotachi tells the user that is not a finding and never changes the exit code. [unused] is set
  * on a note about a suppression that silences nothing, for `kotachi fix` to remove.
  */
-data class Note(val pos: Pos?, val message: String, val unused: UnusedSuppression? = null)
+internal data class Note(val pos: Pos?, val message: String, val unused: UnusedSuppression? = null)
 
 /**
  * A suppression that silences nothing although every rule it names ran: a `kotachi-ignore` comment at
  * [pos], or the `@Suppress` annotation at [pos] when [ids] lists the ids of it to remove.
  */
-data class UnusedSuppression(val pos: Pos, val ids: List<String>?)
+internal data class UnusedSuppression(val pos: Pos, val ids: List<String>?)
 
-data class Triaged(val active: List<Finding>, val suppressed: Int, val notes: List<Note>)
+internal data class Triaged(val active: List<Finding>, val suppressed: Int, val notes: List<Note>)
 
 /** The `@Suppress` id prefix that names a kotachi rule: `@Suppress("kotachi:unwired-code")`. */
-const val SUPPRESS_PREFIX = "kotachi:"
+internal const val SUPPRESS_PREFIX = "kotachi:"
 
 /**
  * Applies `// kotachi-ignore[rule]: reason` (next declaration or code line),
@@ -34,7 +31,11 @@ const val SUPPRESS_PREFIX = "kotachi:"
  * file). One without a reason is ignored with a note; one that silences nothing is reported as
  * unused.
  */
-class InlineSuppressions(private val program: Program, private val enabledRules: Set<String>) {
+internal class InlineSuppressions(private val program: Program, private val enabledRules: Set<String>) {
+    private data class UsedRule(val pos: Pos, val rule: String) : Comparable<UsedRule> {
+        override fun compareTo(other: UsedRule): Int = compareValuesBy(this, other, { it.pos }, { it.rule })
+    }
+
     /** A directive or an [annotation]: where it is, the rules it names, and which findings it covers. */
     private class Silencer(
         val pos: Pos,
@@ -43,21 +44,41 @@ class InlineSuppressions(private val program: Program, private val enabledRules:
         val annotation: Boolean,
         val covers: (Finding) -> Boolean,
     ) {
-        /** The `@Suppress` ids that name the rules; null for a `kotachi-ignore` comment. */
-        val ids: List<String>? = if (annotation) rules.map { SUPPRESS_PREFIX + it } else null
-
         /** How notes name it. */
-        val label: String = ids?.joinToString(", ", "@Suppress(", ")") { "\"$it\"" }
-            ?: "kotachi-ignore[${rules.joinToString(",")}]"
+        val label: String = labelFor(rules)
 
         val reasonHint: String =
             if (annotation) "put a comment saying why on the line above it" else "write `: <why>` after it"
+
+        fun labelFor(subset: List<String>): String = if (annotation) {
+            subset.joinToString(", ", "@Suppress(", ")") { "\"$SUPPRESS_PREFIX$it\"" }
+        } else {
+            "kotachi-ignore[${subset.joinToString(",")}]"
+        }
     }
 
     fun apply(findings: List<Finding>): Triaged {
-        val notes = ArrayList<Note>()
-        val used = TreeSet<Pos>()
+        val (valid, invalidNotes) = validateSilencers()
+        val used = TreeSet<UsedRule>()
+        val active = ArrayList<Finding>()
+        var suppressed = 0
+        for (finding in findings) {
+            val match = valid.firstOrNull { finding.rule.name in it.rules && it.covers(finding) }
+            if (match != null) {
+                used += UsedRule(match.pos, finding.rule.name)
+                suppressed++
+            } else {
+                active += finding
+            }
+        }
+
+        val notes = (invalidNotes + unusedNotes(valid, used)).sortedWith(compareBy({ it.pos }, { it.message }))
+        return Triaged(active, suppressed, notes)
+    }
+
+    private fun validateSilencers(): Pair<List<Silencer>, List<Note>> {
         val valid = ArrayList<Silencer>()
+        val notes = ArrayList<Note>()
         for (silencer in directives() + annotations()) {
             val problem = problem(silencer)
             if (problem != null) {
@@ -67,29 +88,29 @@ class InlineSuppressions(private val program: Program, private val enabledRules:
             }
         }
 
-        val active = ArrayList<Finding>()
-        var suppressed = 0
-        for (finding in findings) {
-            val match = valid.firstOrNull { finding.rule.name in it.rules && it.covers(finding) }
-            if (match != null) {
-                used += match.pos
-                suppressed++
-            } else {
-                active += finding
-            }
-        }
+        return valid to notes
+    }
 
+    private fun unusedNotes(valid: List<Silencer>, used: Set<UsedRule>): List<Note> {
+        val notes = ArrayList<Note>()
         for (silencer in valid) {
-            if (silencer.pos !in used && silencer.rules.any { it in enabledRules }) {
-                // A rule that did not run may still need it.
-                val allRan = silencer.rules.all { rule -> rule in enabledRules }
-                val unused = if (allRan) UnusedSuppression(silencer.pos, silencer.ids) else null
-                val message = "unused ${silencer.label}: nothing here is reported any more; remove it"
-                notes += Note(silencer.pos, message, unused)
+            val dead = silencer.rules.filter { it in enabledRules && UsedRule(silencer.pos, it) !in used }
+            if (dead.isEmpty()) {
+                continue
             }
+
+            // A rule that did not run may still need a directive; an annotation can drop individual ids.
+            val allDead = dead.size == silencer.rules.size
+            val unused = when {
+                silencer.annotation -> UnusedSuppression(silencer.pos, dead.map { SUPPRESS_PREFIX + it })
+                allDead -> UnusedSuppression(silencer.pos, null)
+                else -> null
+            }
+            val label = if (allDead) silencer.label else silencer.labelFor(dead)
+            notes += Note(silencer.pos, "unused $label: nothing here is reported any more; remove it", unused)
         }
 
-        return Triaged(active, suppressed, notes.sortedWith(compareBy({ it.pos }, { it.message })))
+        return notes
     }
 
     private fun directives(): List<Silencer> = program.files.values.flatMap { it.directives }.map { directive ->
@@ -112,7 +133,7 @@ class InlineSuppressions(private val program: Program, private val enabledRules:
 
     /** Why a silencer is ignored, or null when it is valid. */
     private fun problem(silencer: Silencer): String? {
-        val unknown = silencer.rules.filter { name -> RULES.none { it.meta.name == name } }
+        val unknown = silencer.rules.filter { ruleNamed(it) == null }
         return when {
             silencer.rules.isEmpty() ->
                 "kotachi-ignore names no rule and is ignored; write `kotachi-ignore[<rule>]: <reason>`"
@@ -143,15 +164,5 @@ class InlineSuppressions(private val program: Program, private val enabledRules:
         }
 
         return finding.pos.file == directive.pos.file && finding.pos.line in directive.startLine..directive.endLine
-    }
-}
-
-/** Reads project files once for diagnostic snippets. */
-class SourceCache(private val root: Path) {
-    private val cache = TreeMap<String, List<String>?>()
-
-    fun lines(file: String): List<String>? = cache.getOrPut(file) {
-        val path = root.resolve(file)
-        runCatching { Files.readAllLines(path) }.getOrNull()
     }
 }

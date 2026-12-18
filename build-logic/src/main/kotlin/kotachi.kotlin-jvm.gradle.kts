@@ -25,12 +25,15 @@ java {
     targetCompatibility = JavaVersion.VERSION_17
 }
 
+tasks.withType<JavaCompile>().configureEach {
+    options.release.set(17)
+}
+
 // detekt with type resolution on every source set, failing on any finding.
 // The plain `detekt` task analyzes without types and would only repeat a subset.
 detekt {
     buildUponDefaultConfig.set(true)
     config.setFrom(repoRoot.file("config/detekt/detekt.yml"))
-    baseline.set(repoRoot.file("config/detekt/baseline-${project.name}.xml"))
     failOnSeverity.set(FailOnSeverity.Info)
 }
 

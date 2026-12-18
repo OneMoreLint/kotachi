@@ -1,12 +1,10 @@
 package io.pfaulabs.kotachi
 
 import io.pfaulabs.kotachi.rules.FINDING_ORDER
-import io.pfaulabs.kotachi.rules.Profile
 import io.pfaulabs.kotachi.rules.Program
 import io.pfaulabs.kotachi.rules.RULES
 import io.pfaulabs.kotachi.rules.plural
 import io.pfaulabs.kotachi.rules.ruleCalled
-import io.pfaulabs.kotachi.rules.ruleNamed
 import io.pfaulabs.kotachi.semantic.ExtractionResult
 import io.pfaulabs.kotachi.semantic.Extractor
 import io.pfaulabs.kotachi.semantic.NullWarning
@@ -21,14 +19,34 @@ import java.util.SortedSet
 import kotlin.io.path.isDirectory
 import kotlin.system.exitProcess
 
-const val EXIT_CLEAN = 0
-const val EXIT_FINDINGS = 1
-const val EXIT_ERROR = 2
+internal const val EXIT_CLEAN = 0
+internal const val EXIT_FINDINGS = 1
+internal const val EXIT_ERROR = 2
+
+internal enum class OutputFormat(val cliName: String) {
+    TEXT("text"),
+    JSON("json"),
+    SARIF("sarif"),
+    ;
+
+    companion object {
+        fun parse(raw: String): OutputFormat = entries.firstOrNull { it.cliName == raw }
+            ?: throw ToolError("unknown format `$raw`; formats are ${entries.joinToString(", ") { it.cliName }}")
+    }
+}
+
+internal enum class ColorMode(val cliName: String) {
+    AUTO("auto"),
+    ALWAYS("always"),
+    NEVER("never"),
+}
 
 fun main(args: Array<String>) {
     val stdout = PrintStream(FileOutputStream(FileDescriptor.out), true, Charsets.UTF_8)
-    val code = guarded(System.err) { run(args.toList(), stdout) }
+    val stderr = PrintStream(FileOutputStream(FileDescriptor.err), true, Charsets.UTF_8)
+    val code = guarded(stderr) { run(args.toList(), stdout, stderr) }
     stdout.flush()
+    stderr.flush()
     // The Analysis API leaves non-daemon pool threads behind; exit explicitly.
     exitProcess(code)
 }
@@ -37,7 +55,7 @@ fun main(args: Array<String>) {
  * Runs a whole check, for the CLI and for the Gradle plugin alike. Whatever goes wrong ends in exit
  * code 2 and a message on [err]: never findings from a half-done analysis.
  */
-fun guarded(err: PrintStream, block: () -> Int): Int {
+internal fun guarded(err: PrintStream, block: () -> Int): Int {
     // The last catch is the crash handler: a bug in kotachi or in the frontend, reported with its trace.
     @Suppress("TooGenericExceptionCaught", "PrintStackTrace")
     return try {
@@ -56,14 +74,14 @@ fun guarded(err: PrintStream, block: () -> Int): Int {
     }
 }
 
-data class Options(
+internal data class Options(
     val path: Path,
-    val format: String = "text",
+    val format: OutputFormat = OutputFormat.TEXT,
     val profile: String? = null,
     val only: List<String>? = null,
     val ignore: List<String>? = null,
     val exclude: List<String>? = null,
-    val color: String = "auto",
+    val color: ColorMode = ColorMode.AUTO,
     val baseline: Path? = null,
     val writeBaseline: Path? = null,
     /** A model directory the Gradle plugin wrote; kotachi then runs no Gradle itself. */
@@ -73,7 +91,7 @@ data class Options(
 )
 
 /** What `check` and `fix` set up before the analysis: the build, its settings and the rules to run. */
-class Session(
+internal class Session(
     val config: Config,
     val selected: List<String>,
     /** Fingerprints of the findings the baseline hides. */
@@ -89,8 +107,8 @@ class Session(
     }
 }
 
-fun openSession(options: Options, err: PrintStream, beforeLoad: (Path) -> Unit = {}): Session {
-    val progress = Progress.fromEnvironment()
+internal fun openSession(options: Options, err: PrintStream, beforeLoad: (Path) -> Unit = {}): Session {
+    val progress = Progress.fromEnvironment(err)
     val root = GradleModelLoader.findBuildRoot(options.path)
     val config = Config.resolve(root, options.settings)
     val selected = selectRules(options, config)
@@ -98,7 +116,7 @@ fun openSession(options: Options, err: PrintStream, beforeLoad: (Path) -> Unit =
     val exclude = options.exclude ?: config.exclude.orEmpty()
     beforeLoad(root)
     val loaded = GradleModelLoader(root, progress).load(exclude, options.model)
-    requireJdk()
+    requireJdk(jdkOf(loaded))
     for (unit in loaded.testSupport) {
         err.println(
             "note: $unit is test support (named for tests, or only tests depend on it); kotachi treats it as test code",
@@ -108,7 +126,7 @@ fun openSession(options: Options, err: PrintStream, beforeLoad: (Path) -> Unit =
     return Session(config, selected, accepted, loaded, progress)
 }
 
-fun check(options: Options, out: PrintStream, err: PrintStream = System.err): Int {
+internal fun check(options: Options, out: PrintStream, err: PrintStream = System.err): Int {
     if (options.baseline != null && options.writeBaseline != null) {
         throw ToolError("--baseline and --write-baseline cannot be used together")
     }
@@ -130,24 +148,30 @@ fun check(options: Options, out: PrintStream, err: PrintStream = System.err): In
     }
 
     val active = triaged.active.filter { it.fingerprint !in session.accepted }
-    val outcome = Outcome(
+    val report = CheckReport(
         findings = active,
         suppressed = triaged.suppressed,
         baselined = triaged.active.size - active.size,
         notes = triaged.notes,
     )
     val text = when (options.format) {
-        "json" -> JsonRenderer.render(outcome)
-        "sarif" -> SarifRenderer.render(outcome)
-        else -> TextRenderer(SourceCache(session.root), useColor(options.color), fixCommand(options)).render(outcome)
+        OutputFormat.JSON -> JsonRenderer.render(report)
+
+        OutputFormat.SARIF -> SarifRenderer.render(report)
+
+        OutputFormat.TEXT -> TextRenderer(
+            SourceCache(session.root),
+            useColor(options.color),
+            fixCommand(options),
+        ).render(report)
     }
     out.print(text)
 
     return if (active.isEmpty()) EXIT_CLEAN else EXIT_FINDINGS
 }
 
-sealed interface Analysis {
-    /** [warnings] are the compiler's [NULL_WARNINGS], for `kotachi fix` to tell its own from those already there. */
+internal sealed interface Analysis {
+    /** [warnings] are the compiler's `NullWarnings.ALL`, for `kotachi fix` to tell its own from those already there. */
     data class Done(val program: Program, val triaged: Triaged, val warnings: List<NullWarning>) : Analysis
 
     /** The project does not analyze cleanly; [report] is what goes to stderr. */
@@ -155,7 +179,7 @@ sealed interface Analysis {
 }
 
 /** Facts → rules → path exclusions → inline suppressions. Everything after the build model. */
-fun analyze(
+internal fun analyze(
     loaded: LoadedModel,
     config: Config,
     selected: List<String>,
@@ -170,7 +194,10 @@ fun analyze(
     val extractor = Extractor(loaded.model, jdkOf(loaded), semanticModels = models.semanticModels())
     val extracted = when (val result = extractor.extract()) {
         is ExtractionResult.Ok -> {
-            for (note in result.notes) err.println("note: $note")
+            for (note in result.notes) {
+                err.println("note: $note")
+            }
+
             // For kotachi's own development: the facts every rule sees (see AGENTS.md).
             System.getenv("KOTACHI_DUMP_FACTS")?.takeIf { it.isNotBlank() }?.let { file ->
                 Files.writeString(Path.of(file), PRETTY.encodeToString(ProgramFacts.serializer(), result.facts) + "\n")
@@ -186,12 +213,18 @@ fun analyze(
                 "the Kotlin frontend reports ${plural(result.errors.size, "compiler error")}, " +
                     "so its facts would be incomplete\n",
             )
-            for (error in shown) report.append("  ${error.pos}: ${error.message}\n")
+            for (error in shown) {
+                report.append("  ${error.pos}: ${error.message}\n")
+            }
+
             if (result.errors.size > shown.size) {
                 report.append("  … and ${result.errors.size - shown.size} more\n")
             }
 
-            for (note in result.notes) report.append("note: $note\n")
+            for (note in result.notes) {
+                report.append("note: $note\n")
+            }
+
             val projectKotlin = loaded.model.kotlinVersion ?: "an unknown version"
             report.append(
                 "note: kotachi analyzes with Kotlin $KOTLIN_FRONTEND_VERSION; " +
@@ -201,7 +234,7 @@ fun analyze(
         }
     }
     val program = Program(extracted.facts, models, loaded.usedByExcluded.toSortedSet())
-    val excludedPaths = config.excludePaths.map { Config.compileGlob(it) }
+    val excludedPaths = config.excludePaths.map { Config.compileGlob(it, config.source) }
     progress.say("running ${plural(selected.size, "rule")}")
     val raw = selected
         .flatMap { name -> ruleCalled(name).check(program) }
@@ -213,16 +246,16 @@ fun analyze(
 }
 
 /** The class library the build compiles against: its Java toolchain, else the JDK kotachi runs on. */
-fun jdkOf(loaded: LoadedModel): Path = Path.of(loaded.jdkHome ?: System.getProperty("java.home"))
+internal fun jdkOf(loaded: LoadedModel): Path = Path.of(loaded.jdkHome ?: System.getProperty("java.home"))
 
 private const val MAX_COMPILER_ERRORS = 30
 
 /** How the user runs `kotachi fix`: the Gradle plugin's task, or the CLI. */
-fun fixCommand(options: Options): String = if (options.model != null) "the `kotachiFix` task" else "`kotachi fix`"
-val KOTLIN_FRONTEND_VERSION: String = KotlinVersion.CURRENT.toString()
+internal fun fixCommand(options: Options): String =
+    if (options.model != null) "the `kotachiFix` task" else "`kotachi fix`"
+internal val KOTLIN_FRONTEND_VERSION: String = KotlinVersion.CURRENT.toString()
 
-private fun requireJdk() {
-    val home = Path.of(System.getProperty("java.home"))
+private fun requireJdk(home: Path) {
     val hasModules = home.resolve("lib/modules").toFile().isFile || home.resolve("jmods").isDirectory()
     if (!hasModules) {
         throw ToolError(
@@ -232,10 +265,10 @@ private fun requireJdk() {
     }
 }
 
-private fun useColor(mode: String): Boolean = when (mode) {
-    "always" -> true
-    "never" -> false
-    else -> System.getenv("NO_COLOR").isNullOrEmpty() && isTerminal("kotachi.stdout.tty")
+private fun useColor(mode: ColorMode): Boolean = when (mode) {
+    ColorMode.ALWAYS -> true
+    ColorMode.NEVER -> false
+    ColorMode.AUTO -> System.getenv("NO_COLOR").isNullOrEmpty() && isTerminal("kotachi.stdout.tty")
 }
 
 /**
@@ -243,20 +276,14 @@ private fun useColor(mode: String): Boolean = when (mode) {
  * wins: `--only` or `--profile` replaces the file's selection (and `--only` its `ignore` too),
  * and `--ignore` replaces the file's `ignore`.
  */
-fun selectRules(options: Options, config: Config): List<String> {
+internal fun selectRules(options: Options, config: Config): List<String> {
     val profile = options.profile ?: config.profile ?: "all"
-    if (profile != "all" && Profile.entries.none { it.id == profile }) {
-        throw ToolError(
-            "unknown profile `$profile`; profiles are ${Profile.entries.joinToString(", ") { it.id }} and all",
-        )
-    }
+    validateProfile(profile)
 
     val only = options.only ?: config.only.takeIf { options.profile == null }
     val ignore = options.ignore ?: if (options.only == null) config.ignore.orEmpty() else emptyList()
     for (name in only.orEmpty() + ignore) {
-        if (ruleNamed(name) == null) {
-            throw ToolError("unknown rule `$name`; rules are ${RULES.joinToString(", ") { it.meta.name }}")
-        }
+        validateRule(name)
     }
 
     val base = only?.toSortedSet()

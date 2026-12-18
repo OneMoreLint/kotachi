@@ -32,18 +32,7 @@ abstract class KotachiCheck : KotachiTask() {
         val outcome = run(fixing = null, format.orNull, writeBaseline.orNull)
         val root = buildRoot.get().asFile
         val file = output.map { File(it).takeIf(File::isAbsolute) ?: File(root, it) }.orNull
-        if (file != null) {
-            file.parentFile.mkdirs()
-            file.writeText(outcome.report)
-        } else if (outcome.report.isNotEmpty()) {
-            logger.quiet(outcome.report.trimEnd('\n'))
-        }
-
-        if (outcome.messages.isNotBlank()) {
-            logger.error(outcome.messages.trimEnd('\n'))
-        }
-
-        file?.let { logger.lifecycle("kotachi report: {}", it) }
+        report(outcome, file)
         when (outcome.exitCode) {
             0 -> Unit
             1 -> throw GradleException("kotachi found problems; see the report ${file?.let { "in $it" } ?: "above"}")

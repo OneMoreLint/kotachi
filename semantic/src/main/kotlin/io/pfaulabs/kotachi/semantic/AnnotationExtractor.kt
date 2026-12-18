@@ -10,7 +10,8 @@ import org.jetbrains.kotlin.analysis.api.symbols.KaValueParameterSymbol
 import org.jetbrains.kotlin.name.ClassId
 import org.jetbrains.kotlin.psi.KtDeclaration
 import org.jetbrains.kotlin.psi.KtParameter
-import java.util.HashMap // determinism: lookup only
+import java.util.HashMap
+import java.util.HashSet
 import java.util.TreeMap
 import java.util.TreeSet
 
@@ -28,21 +29,31 @@ internal class AnnotationExtractor {
     private val metaCache = HashMap<ClassId, List<String>>() // determinism: lookup only
     private val useMarkerCache = HashMap<ClassId, Boolean>() // determinism: lookup only
 
+    /** Clears per-unit resolution caches so symbols from one unit's classpath cannot leak into another. */
+    fun clearCache() {
+        metaCache.clear()
+        useMarkerCache.clear()
+    }
+
     /**
      * Annotations of the declaration, of a property's backing field (`@Transient`, `@field:Inject`)
      * and of a constructor property's parameter (`@param:Json`). Opt-in and DSL markers are left out.
      */
-    fun KaSession.extractDeclAnnotations(element: KtDeclaration, symbol: KaDeclarationSymbol): List<AnnotationFact> {
+    fun extractDeclAnnotations(
+        session: KaSession,
+        element: KtDeclaration,
+        symbol: KaDeclarationSymbol,
+    ): List<AnnotationFact> = with(session) {
         val owners = listOfNotNull(
             symbol,
             (symbol as? KaPropertySymbol)?.backingFieldSymbol,
             (element as? KtParameter)?.symbol,
         )
-        return collectAnnotations(owners.flatMap { it.annotations })
+        collectAnnotations(owners.flatMap { it.annotations })
     }
 
-    fun KaSession.extractParamAnnotations(parameter: KaValueParameterSymbol): List<AnnotationFact> =
-        collectAnnotations(parameter.annotations)
+    fun extractParamAnnotations(session: KaSession, parameter: KaValueParameterSymbol): List<AnnotationFact> =
+        with(session) { collectAnnotations(parameter.annotations) }
 
     private fun KaSession.collectAnnotations(annotations: List<KaAnnotation>): List<AnnotationFact> {
         if (annotations.isEmpty()) {
@@ -82,9 +93,9 @@ internal class AnnotationExtractor {
 
     private fun KaSession.metaAnnotationsOf(start: ClassId): List<String> = metaCache.getOrPut(start) {
         val visited = TreeSet<String>()
-        val seenIds = HashMap<ClassId, Boolean>() // determinism: lookup only
+        val seenIds = HashSet<ClassId>() // determinism: lookup only
         val queue = ArrayDeque<ClassId>()
-        seenIds[start] = true
+        seenIds += start
         queue.addLast(start)
         while (queue.isNotEmpty()) {
             val current = queue.removeFirst()
@@ -96,7 +107,7 @@ internal class AnnotationExtractor {
                     continue
                 }
 
-                if (visited.add(fq) && seenIds.putIfAbsent(metaId, true) == null) {
+                if (visited.add(fq) && seenIds.add(metaId)) {
                     queue.addLast(metaId)
                 }
             }

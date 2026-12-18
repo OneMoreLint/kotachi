@@ -5,12 +5,15 @@ import dev.detekt.api.Entity
 import dev.detekt.api.Finding
 import dev.detekt.api.Rule
 import org.jetbrains.kotlin.psi.KtBlockExpression
+import org.jetbrains.kotlin.psi.KtClassInitializer
 import org.jetbrains.kotlin.psi.KtContainerNodeForControlStructureBody
 import org.jetbrains.kotlin.psi.KtExpression
+import org.jetbrains.kotlin.psi.KtFinallySection
 import org.jetbrains.kotlin.psi.KtIfExpression
 import org.jetbrains.kotlin.psi.KtLoopExpression
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtPropertyAccessor
+import org.jetbrains.kotlin.psi.KtSecondaryConstructor
 
 /**
  * An `if` used as a statement keeps every branch in braces, even a one-line `if (done) return`.
@@ -58,7 +61,7 @@ class IfStatementBraces(config: Config) : Rule(config, "An `if` used as a statem
 
         val parent = expression.parent
         if (parent is KtContainerNodeForControlStructureBody) {
-            return parent.parent is KtLoopExpression
+            return isStatementControlBody(parent)
         }
 
         if (parent !is KtBlockExpression) {
@@ -69,10 +72,25 @@ class IfStatementBraces(config: Config) : Rule(config, "An `if` used as a statem
             return true
         }
 
-        // The last expression is the block's value unless the block is a function or loop body.
-        val owner = parent.parent
-        val isLoopBody = owner is KtContainerNodeForControlStructureBody && owner.parent is KtLoopExpression
+        // The last expression is the block's value unless the block has no value of its own.
+        return when (val owner = parent.parent) {
+            is KtNamedFunction,
+            is KtPropertyAccessor,
+            is KtClassInitializer,
+            is KtSecondaryConstructor,
+            is KtFinallySection,
+            -> true
 
-        return owner is KtNamedFunction || owner is KtPropertyAccessor || isLoopBody
+            is KtContainerNodeForControlStructureBody -> isStatementControlBody(owner)
+
+            else -> false
+        }
     }
+
+    private fun isStatementControlBody(container: KtContainerNodeForControlStructureBody): Boolean =
+        when (val control = container.parent) {
+            is KtLoopExpression -> true
+            is KtIfExpression -> isStatement(control)
+            else -> false
+        }
 }

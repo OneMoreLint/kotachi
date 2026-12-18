@@ -17,7 +17,6 @@ import org.jetbrains.kotlin.kdoc.psi.api.KDoc
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtAnnotationEntry
 import org.jetbrains.kotlin.psi.KtCallExpression
-import org.jetbrains.kotlin.psi.KtCallableDeclaration
 import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtClassBody
 import org.jetbrains.kotlin.psi.KtClassInitializer
@@ -43,44 +42,68 @@ import org.jetbrains.kotlin.psi.psiUtil.getStrictParentOfType
 import org.jetbrains.kotlin.psi.psiUtil.isExpectDeclaration
 import java.util.TreeSet
 
+private data class ResolvedDecl(val kind: DeclKind, val symbol: KaDeclarationSymbol)
+
 /** First pass over every Kotlin file: records file facts, suppressions, directives and declarations. */
 internal class DeclarationPass(private val walker: FileWalker, private val directives: DirectiveReader) {
+    private val sourceIndex = walker.sourceIndex
     private val annotationExtractor = AnnotationExtractor()
-    fun KaSession.declarations(file: KtFile) {
-        val unitId = walker.unitOfFile.getValue(file)
-        val unit = walker.unitById.getValue(unitId)
-        walker.fileFacts[walker.relPath(file)] = directives.buildFileFacts(file, unitId, unit)
-        for (entry in file.fileAnnotationList?.annotationEntries.orEmpty()) {
-            with(directives) { suppression(entry, "file") }
+    private val stubReader = StubReader { sourceIndex.pos(it) }
+
+    /** Clears per-unit resolution caches before moving to the next unit. */
+    fun clearUnitCaches() {
+        annotationExtractor.clearCache()
+    }
+
+    fun declarations(session: KaSession, file: KtFile) {
+        with(session) {
+            val unitId = requireNotNull(sourceIndex.unitOf(file)) { "unknown file: ${file.virtualFile.path}" }
+            val unit = walker.unitById.getValue(unitId)
+            walker.fileFacts[sourceIndex.relPath(file)] = directives.buildFileFacts(file, unitId, unit)
+            for (entry in file.fileAnnotationList?.annotationEntries.orEmpty()) {
+                directives.recordSuppression(session, entry, "file")
+            }
+
+            val fileDecls = ArrayList<Pair<KtDeclaration, String>>()
+            file.accept(
+                object : PsiRecursiveElementWalkingVisitor() {
+                    override fun visitElement(element: PsiElement) {
+                        if (element is KDoc || element is KtPackageDirective || element is KtImportList) {
+                            return
+                        }
+
+                        if (element is KtAnnotationEntry && element.parent !is KtFileAnnotationList) {
+                            directives.recordSuppression(session, element, "declaration")
+                            return
+                        }
+
+                        if (element is KtDeclaration && isNonLocal(element)) {
+                            declaration(element, unitId, fileDecls)
+                        }
+
+                        if (isBodyLeaf(element)) {
+                            return
+                        }
+
+                        super.visitElement(element)
+                    }
+                },
+            )
+            if (fileDecls.isNotEmpty()) {
+                walker.declsByFile[file] = fileDecls
+            }
+        }
+    }
+
+    /** Computes the declaration key for a declaration in a clean (cached) unit on demand. */
+    fun keyOfCleanDeclaration(session: KaSession, element: KtDeclaration, unitId: String): String? {
+        if (!isNonLocal(element)) {
+            return null
         }
 
-        val fileDecls = ArrayList<Pair<KtDeclaration, String>>()
-        file.accept(
-            object : PsiRecursiveElementWalkingVisitor() {
-                override fun visitElement(element: PsiElement) {
-                    if (element is KDoc || element is KtPackageDirective || element is KtImportList) {
-                        return
-                    }
-
-                    if (element is KtAnnotationEntry && element.parent !is KtFileAnnotationList) {
-                        with(directives) { suppression(element, "declaration") }
-                        return
-                    }
-
-                    if (element is KtDeclaration && isNonLocal(element)) {
-                        declaration(element, unitId, fileDecls)
-                    }
-
-                    if (isBodyLeaf(element)) {
-                        return
-                    }
-
-                    super.visitElement(element)
-                }
-            },
-        )
-        if (fileDecls.isNotEmpty()) {
-            walker.declsByFile[file] = fileDecls
+        return with(session) {
+            val (kind, symbol) = resolveDeclaration(element) ?: return null
+            declarationKey(element, kind, symbol, unitId)
         }
     }
 
@@ -91,17 +114,18 @@ internal class DeclarationPass(private val walker: FileWalker, private val direc
     ) {
         val (kind, symbol) = resolveDeclaration(element) ?: return
         val key = declarationKey(element, kind, symbol, unitId)
-        // An `expect` declaration shares its key with the `actual` the compilation pairs it with: that one is the
-        // declaration, and uses of the `expect` count for it.
+        // An `expect` declaration shares its key with the `actual` the compilation pairs it with: that one owns
+        // supertypes and overrides, while `keyByPsi` lets references to the `expect` resolve to the shared key.
         if (element.isExpectDeclaration()) {
             walker.keyByPsi[element] = key
-            fileDecls += element to key
             return
         }
 
         // Keys must never collide: two declarations under one key would merge their facts.
         walker.decls[key]?.let { other ->
-            throw IllegalStateException("declaration key collision: $key for ${walker.pos(element)} and ${other.pos}")
+            throw IllegalStateException(
+                "declaration key collision: $key for ${sourceIndex.pos(element)} and ${other.pos}",
+            )
         }
         walker.keyByPsi[element] = key
         fileDecls += element to key
@@ -114,62 +138,51 @@ internal class DeclarationPass(private val walker: FileWalker, private val direc
             fqName = fqNameOf(symbol, name),
             unit = unitId,
             parent = parentDecl?.let { walker.keyByPsi[it] },
-            pos = walker.namePos(element),
-            extent = walker.pos(element).takeIf { element !is KtParameter },
+            pos = sourceIndex.namePos(element),
+            extent = sourceIndex.pos(element).takeIf { element !is KtParameter },
             visibility = symbol.visibility.name.lowercase(),
             modality = symbol.modality.name.lowercase(),
             flags = flags(element, symbol),
-            annotationUses = with(annotationExtractor) { extractDeclAnnotations(element, symbol) },
+            annotationUses = annotationExtractor.extractDeclAnnotations(this, element, symbol),
             params = valueParamsOf(soleConstructor(element) ?: symbol),
             receiver = receiverOf(element, symbol),
-            returnType = (symbol as? KaCallableSymbol)?.returnType?.let { with(walker) { render(it) } },
+            returnType = (symbol as? KaCallableSymbol)?.returnType?.let { renderType(it) },
             suppressedBy = directives.effectiveSuppressions(element),
         )
         if (element is KtNamedFunction) {
-            walker.stubReader.read(this, element, key)?.let { walker.stubs[key] = it }
+            stubReader.read(this, element, key)?.let { walker.stubs[key] = it }
         }
     }
 
-    /** Computes the declaration key for a declaration in a clean (cached) unit on demand. */
-    internal fun KaSession.keyOfCleanDeclaration(element: KtDeclaration, unitId: String): String? {
-        if (!isNonLocal(element)) {
-            return null
-        }
+    private fun KaSession.resolveDeclaration(element: KtDeclaration): ResolvedDecl? = when (element) {
+        is KtEnumEntry -> ResolvedDecl(DeclKind.ENUM_ENTRY, element.symbol)
 
-        val (kind, symbol) = resolveDeclaration(element) ?: return null
-        return declarationKey(element, kind, symbol, unitId)
-    }
+        is KtClassOrObject -> ResolvedDecl(classKind(element), element.symbol)
 
-    private fun KaSession.resolveDeclaration(element: KtDeclaration): Pair<DeclKind, KaDeclarationSymbol>? =
-        when (element) {
-            is KtEnumEntry -> DeclKind.ENUM_ENTRY to element.symbol
+        is KtNamedFunction -> ResolvedDecl(DeclKind.FUN, element.symbol)
 
-            is KtClassOrObject -> classKind(element) to element.symbol
+        is KtProperty -> ResolvedDecl(DeclKind.PROPERTY, element.symbol)
 
-            is KtNamedFunction -> DeclKind.FUN to element.symbol
-
-            is KtProperty -> DeclKind.PROPERTY to element.symbol
-
-            // A constructor property is keyed and described by its generated property.
-            is KtParameter ->
-                if (isConstructorProperty(element)) {
-                    (element.symbol as? KaValueParameterSymbol)?.primaryConstructorProperty?.let {
-                        DeclKind.PROPERTY to it
-                    }
-                } else {
-                    null
+        // A constructor property is keyed and described by its generated property.
+        is KtParameter ->
+            if (isConstructorProperty(element)) {
+                (element.symbol as? KaValueParameterSymbol)?.primaryConstructorProperty?.let {
+                    ResolvedDecl(DeclKind.PROPERTY, it)
                 }
+            } else {
+                null
+            }
 
-            is KtTypeAlias -> DeclKind.TYPEALIAS to element.symbol
+        is KtTypeAlias -> ResolvedDecl(DeclKind.TYPEALIAS, element.symbol)
 
-            else -> null
-        }
+        else -> null
+    }
 
     private fun KaSession.receiverOf(element: KtDeclaration, symbol: KaDeclarationSymbol): Param? {
         val reference = (element as? KtNamedFunction)?.receiverTypeReference ?: return null
         val type = (symbol as? KaCallableSymbol)?.receiverParameter?.returnType ?: return null
-        val pos = walker.pos(reference)
-        return Param("this", with(walker) { render(type) }, type.isMarkedNullable, false, false, pos, typePos = pos)
+        val pos = sourceIndex.pos(reference)
+        return Param("this", renderType(type), type.isMarkedNullable, false, false, pos, typePos = pos)
     }
 
     private fun KaSession.valueParamsOf(symbol: KaDeclarationSymbol): List<Param> =
@@ -177,14 +190,14 @@ internal class DeclarationPass(private val walker: FileWalker, private val direc
             val psi = parameter.psi as? KtParameter ?: return@mapNotNull null
             Param(
                 name = parameter.name.asString(),
-                type = with(walker) { render(parameter.returnType) },
+                type = renderType(parameter.returnType),
                 nullable = parameter.returnType.isMarkedNullable,
                 hasDefault = parameter.hasDefaultValue,
                 isVararg = parameter.isVararg,
-                pos = walker.pos(psi),
-                typePos = psi.typeReference?.let { walker.pos(it) },
-                defaultPos = psi.defaultValue?.let { walker.pos(it) },
-                annotationUses = with(annotationExtractor) { extractParamAnnotations(parameter) },
+                pos = sourceIndex.pos(psi),
+                typePos = psi.typeReference?.let { sourceIndex.pos(it) },
+                defaultPos = psi.defaultValue?.let { sourceIndex.pos(it) },
+                annotationUses = annotationExtractor.extractParamAnnotations(this, parameter),
             )
         }
 
@@ -212,41 +225,39 @@ internal class DeclarationPass(private val walker: FileWalker, private val direc
         val signature = signatureOf(symbol)
         if (id == null) {
             val parent = parentDeclaration(element)?.let { walker.keyOfPsi(this, it) }
-                ?: "$unitId|${walker.relPath(element.containingKtFile)}"
+                ?: "$unitId|${sourceIndex.relPath(element.containingKtFile)}"
             return "$parent/$tag|${element.name ?: "<anonymous>"}$signature"
         }
 
         val topLevel = element.parent is KtFile
         val isMain = element is KtNamedFunction && element.name == "main"
         val filePrivate = topLevel && (element.hasModifier(KtTokens.PRIVATE_KEYWORD) || isMain)
-        val file = if (filePrivate) "@${walker.relPath(element.containingKtFile)}" else ""
+        val file = if (filePrivate) "@${sourceIndex.relPath(element.containingKtFile)}" else ""
 
         return "$unitId|$tag|$id$signature$file"
     }
 
-    private fun KaSession.signatureOf(symbol: KaDeclarationSymbol): String = with(walker) {
-        when (symbol) {
-            is KaFunctionSymbol -> {
-                val typeParameters =
-                    symbol.typeParameters.takeIf { it.isNotEmpty() }?.joinToString(",", "<", ">") { parameter ->
-                        val bounds = parameter.upperBounds.map { render(it) }.filter { it != "kotlin.Any?" }
-                        if (bounds.isEmpty()) {
-                            parameter.name.asString()
-                        } else {
-                            "${parameter.name.asString()}:${bounds.joinToString("&")}"
-                        }
-                    }.orEmpty()
-                val receiver = symbol.receiverParameter?.returnType?.let { "[${render(it)}]" }.orEmpty()
-                val params = symbol.valueParameters.joinToString(",") {
-                    (if (it.isVararg) "vararg " else "") + render(it.returnType)
-                }
-                "$typeParameters$receiver($params)"
+    private fun KaSession.signatureOf(symbol: KaDeclarationSymbol): String = when (symbol) {
+        is KaFunctionSymbol -> {
+            val typeParameters =
+                symbol.typeParameters.takeIf { it.isNotEmpty() }?.joinToString(",", "<", ">") { parameter ->
+                    val bounds = parameter.upperBounds.map { renderType(it) }.filter { it != "kotlin.Any?" }
+                    if (bounds.isEmpty()) {
+                        parameter.name.asString()
+                    } else {
+                        "${parameter.name.asString()}:${bounds.joinToString("&")}"
+                    }
+                }.orEmpty()
+            val receiver = symbol.receiverParameter?.returnType?.let { "[${renderType(it)}]" }.orEmpty()
+            val params = symbol.valueParameters.joinToString(",") {
+                (if (it.isVararg) "vararg " else "") + renderType(it.returnType)
             }
-
-            is KaCallableSymbol -> symbol.receiverParameter?.returnType?.let { "[${render(it)}]" }.orEmpty()
-
-            else -> ""
+            "$typeParameters$receiver($params)"
         }
+
+        is KaCallableSymbol -> symbol.receiverParameter?.returnType?.let { "[${renderType(it)}]" }.orEmpty()
+
+        else -> ""
     }
 
     private fun KaSession.flags(element: KtDeclaration, symbol: KaDeclarationSymbol): List<String> {
@@ -264,20 +275,12 @@ internal class DeclarationPass(private val walker: FileWalker, private val direc
             }
         }
 
-        if ((element as? KtCallableDeclaration)?.receiverTypeReference != null) {
-            flags += "extension"
-        }
-
         if (element is KtProperty) {
             flags += propertyFlags(element)
         }
 
         if (element is KtNamedFunction && isMain(element, symbol)) {
             flags += "main"
-        }
-
-        if (symbol is KaCallableSymbol && symbol.callableId?.classId == null) {
-            flags += "top-level"
         }
 
         return flags.toList()
@@ -288,8 +291,8 @@ internal class DeclarationPass(private val walker: FileWalker, private val direc
             return false
         }
 
-        val params = (symbol as KaFunctionSymbol).valueParameters
-        val single = params.singleOrNull()?.let { with(walker) { render(it.returnType) } }
+        val params = (symbol as? KaFunctionSymbol)?.valueParameters ?: return false
+        val single = params.singleOrNull()?.let { renderType(it.returnType) }
         val okParams =
             params.isEmpty() || single in MAIN_ARRAYS || (single == "kotlin.String" && params[0].isVararg)
         if (!okParams) {
@@ -320,7 +323,7 @@ private fun KaSession.propertyFlags(property: KtProperty): List<String> = listOf
 )
 
 private fun KaSession.classKind(element: KtClassOrObject): DeclKind =
-    when ((element.symbol as KaClassSymbol).classKind) {
+    when ((element.symbol as? KaClassSymbol)?.classKind) {
         KaClassKind.INTERFACE -> DeclKind.INTERFACE
         KaClassKind.ENUM_CLASS -> DeclKind.ENUM_CLASS
         KaClassKind.ANNOTATION_CLASS -> DeclKind.ANNOTATION_CLASS
@@ -433,10 +436,8 @@ private val DECLARATION_MODIFIER_FLAGS = mapOf(
     KtTokens.OVERRIDE_KEYWORD to "override",
     KtTokens.SUSPEND_KEYWORD to "suspend",
     KtTokens.OPERATOR_KEYWORD to "operator",
-    KtTokens.INFIX_KEYWORD to "infix",
     KtTokens.INLINE_KEYWORD to "inline",
     KtTokens.CONST_KEYWORD to "const",
-    KtTokens.LATEINIT_KEYWORD to "lateinit",
     KtTokens.DATA_KEYWORD to "data",
     KtTokens.SEALED_KEYWORD to "sealed",
     KtTokens.ABSTRACT_KEYWORD to "abstract",

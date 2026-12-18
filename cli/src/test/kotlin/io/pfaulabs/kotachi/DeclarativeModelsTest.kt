@@ -1,20 +1,12 @@
 package io.pfaulabs.kotachi
 
 import io.pfaulabs.kotachi.rules.BlockingInAsync
-import io.pfaulabs.kotachi.rules.Program
 import io.pfaulabs.kotachi.rules.SingleImplAbstraction
 import io.pfaulabs.kotachi.rules.UnwiredCode
 import io.pfaulabs.kotachi.rules.WriteOnlyState
 import io.pfaulabs.kotachi.rules.hasProxyTypeAnnotation
-import io.pfaulabs.kotachi.semantic.ExtractionResult
-import io.pfaulabs.kotachi.semantic.Extractor
-import io.pfaulabs.kotachi.semantic.ProjectModel
-import io.pfaulabs.kotachi.semantic.UnitModel
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
-import javax.tools.ToolProvider
-import kotlin.io.path.createDirectories
-import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -344,76 +336,6 @@ class DeclarativeModelsTest {
         val singleImpl = SingleImplAbstraction.check(program).map { it.message }
         assertFalse(singleImpl.any { "DeadContract" in it }, singleImpl.toString())
     }
-}
-
-internal data class TestProjectSpec(
-    val kotlinRoots: List<String> = listOf("src/main/kotlin"),
-    val javaRoots: List<String> = emptyList(),
-    val resourceRoots: List<String> = emptyList(),
-    val generatedRoots: List<String> = emptyList(),
-    val otherClassesDirs: List<String> = emptyList(),
-    val classpath: List<String> = emptyList(),
-    val externalArtifacts: List<String> = emptyList(),
-    val config: Config = Config(),
-    val cacheDir: Path? = null,
-)
-
-internal fun extractTestProgram(root: Path, spec: TestProjectSpec = TestProjectSpec()): Program {
-    val models = Config.resolveModels(root, spec.config)
-    val unit = UnitModel(
-        id = ":/main",
-        projectPath = ":",
-        sourceSet = "main",
-        isTest = false,
-        isLibrary = false,
-        kotlinRoots = spec.kotlinRoots,
-        javaRoots = spec.javaRoots,
-        resourceRoots = spec.resourceRoots,
-        generatedRoots = spec.generatedRoots,
-        classpath = defaultTestClasspath() + spec.classpath,
-        dependencies = emptyList(),
-        friends = emptyList(),
-        languageVersion = null,
-        apiVersion = null,
-        jvmTarget = "17",
-        optIns = emptyList(),
-        compilerPlugins = emptyList(),
-        freeCompilerArgs = emptyList(),
-        mainClasses = emptyList(),
-        externalArtifacts = spec.externalArtifacts,
-        otherClassesDirs = spec.otherClassesDirs,
-    )
-    val model = ProjectModel(root.toAbsolutePath().normalize().toString(), null, listOf(unit))
-    val jdkHome = Path.of(System.getProperty("java.home"))
-    val result = Extractor(model, jdkHome, cacheDir = spec.cacheDir, semanticModels = models.semanticModels()).extract()
-    val ok = when (result) {
-        is ExtractionResult.Ok -> result
-        is ExtractionResult.Failed -> error("extraction failed: ${result.errors}")
-    }
-    return Program(ok.facts, models)
-}
-
-internal fun defaultTestClasspath(): List<String> =
-    listOf(Path.of(Unit::class.java.protectionDomain.codeSource.location.toURI()).toAbsolutePath().toString())
-
-internal fun compileJavaSources(sources: List<Path>, outDir: Path, classpath: Path? = null) {
-    outDir.createDirectories()
-    val compiler = checkNotNull(ToolProvider.getSystemJavaCompiler()) { "JDK compiler required" }
-    val args = ArrayList<String>()
-    args += listOf("--release", "17", "-d", outDir.toAbsolutePath().toString())
-    if (classpath != null) {
-        args += listOf("-cp", classpath.toAbsolutePath().toString())
-    }
-
-    sources.forEach { args += it.toAbsolutePath().toString() }
-    val exit = compiler.run(null, null, null, *args.toTypedArray())
-    assertEquals(0, exit, "javac failed compiling $sources")
-}
-
-internal fun writeFile(root: Path, rel: String, content: String) {
-    val file = root.resolve(rel)
-    file.parent.createDirectories()
-    file.writeText(content)
 }
 
 private fun writeStubAnnotations(root: Path, vararg stubs: Pair<String, String>) {

@@ -10,7 +10,7 @@ import io.pfaulabs.kotachi.semantic.Stub
  * line or a `delay`, under a comment that calls it a placeholder. Callers run on fake data and
  * nothing fails.
  */
-object FakeImplementation : Rule {
+internal object FakeImplementation : Rule {
     override val meta = RuleMeta(
         name = "fake-implementation",
         category = "Dead & hollow layers",
@@ -85,12 +85,12 @@ object FakeImplementation : Rule {
             """|(Fake|Mock|Stub|Noop|NoOp|Dummy)$""",
     )
 
-    private val SKIP_FLAGS = setOf("open", "abstract", "expect", "actual", "external", "main")
+    private val SKIP_FLAGS = setOf("open", "expect", "actual", "external", "main")
 
     private const val MAX_QUOTE = 120
 
     override fun check(program: Program): List<Finding> {
-        val live = UnwiredCode.productionLive(program)
+        val live = program.productionLive
         val findings = ArrayList<Finding>()
         for (stub in program.facts.stubs) {
             val decl = program.decls[stub.decl] ?: continue
@@ -112,15 +112,15 @@ object FakeImplementation : Rule {
     }
 
     private fun isCandidate(program: Program, decl: Decl): Boolean {
-        if (decl.kind != DeclKind.FUN || decl.flags.any { it in SKIP_FLAGS }) {
+        if (decl.kind != DeclKind.FUN || decl.isAbstract || decl.flags.any { it in SKIP_FLAGS }) {
             return false
         }
 
-        if (program.isTest(decl) || program.isGenerated(decl)) {
+        if (!program.isProduction(decl)) {
             return false
         }
 
-        if (decl.annotations.any { it.endsWith(".Preview") }) {
+        if (decl.annotationUses.any { it.fqName.endsWith(".Preview") }) {
             return false
         }
 

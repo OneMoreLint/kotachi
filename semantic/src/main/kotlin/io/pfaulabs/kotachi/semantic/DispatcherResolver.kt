@@ -17,12 +17,9 @@ import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtPsiUtil
 import org.jetbrains.kotlin.psi.KtQualifiedExpression
 
-/** [Frame.dispatcher] of a dispatcher kotachi cannot follow: a parameter, a `var`, a project function's result. */
-const val INJECTED_DISPATCHER = "injected"
-
 private val DISPATCHER = ClassId.topLevel(FqName("kotlinx.coroutines.CoroutineDispatcher"))
 private val CONTEXT = ClassId.topLevel(FqName("kotlin.coroutines.CoroutineContext"))
-private const val LIMITED_PARALLELISM = "ext|kotlinx.coroutines.CoroutineDispatcher.limitedParallelism"
+private const val LIMITED_PARALLELISM = "${EXT_PREFIX}kotlinx.coroutines.CoroutineDispatcher.limitedParallelism"
 private const val MAX_HOPS = 4
 
 /**
@@ -31,33 +28,35 @@ private const val MAX_HOPS = 4
  * (`ext|kotlinx.coroutines.Dispatchers.IO`), the external call that made it
  * (`ext|kotlinx.coroutines.asCoroutineDispatcher`), or [INJECTED_DISPATCHER].
  */
-internal class DispatcherResolver(private val frames: FrameBuilder) {
+internal class DispatcherResolver(private val symbolResolver: SymbolResolver) {
     /** Null when [expression] selects no dispatcher (`NonCancellable`, a lambda, a string). */
-    fun KaSession.dispatcherOf(expression: KtExpression?, hops: Int = 0): String? {
-        val bare = KtPsiUtil.safeDeparenthesize(expression ?: return null)
-        if (bare is KtBinaryExpression && bare.operationToken == KtTokens.PLUS) {
-            return dispatcherOf(bare.right, hops) ?: dispatcherOf(bare.left, hops)
-        }
+    fun dispatcherOf(session: KaSession, expression: KtExpression?, hops: Int = 0): String? {
+        return with(session) {
+            val bare = KtPsiUtil.safeDeparenthesize(expression ?: return null)
+            if (bare is KtBinaryExpression && bare.operationToken == KtTokens.PLUS) {
+                return dispatcherOf(session, bare.right, hops) ?: dispatcherOf(session, bare.left, hops)
+            }
 
-        val type = bare.expressionType ?: return null
-        // A plain `CoroutineContext` may hold a dispatcher; `Job`, `CoroutineName` and the like never do.
-        if (!type.isSubtypeOf(DISPATCHER) && (type as? KaClassType)?.classId != CONTEXT) {
-            return null
-        }
+            val type = bare.expressionType ?: return null
+            // A plain `CoroutineContext` may hold a dispatcher; `Job`, `CoroutineName` and the like never do.
+            if (!type.isSubtypeOf(DISPATCHER) && (type as? KaClassType)?.classId != CONTEXT) {
+                return null
+            }
 
-        return when (val selector = (bare as? KtQualifiedExpression)?.selectorExpression ?: bare) {
-            is KtCallExpression -> callOrigin(selector, (bare as? KtQualifiedExpression)?.receiverExpression, hops)
-            is KtNameReferenceExpression -> nameOrigin(selector, hops)
-            else -> INJECTED_DISPATCHER
+            when (val selector = (bare as? KtQualifiedExpression)?.selectorExpression ?: bare) {
+                is KtCallExpression -> callOrigin(selector, (bare as? KtQualifiedExpression)?.receiverExpression, hops)
+                is KtNameReferenceExpression -> nameOrigin(selector, hops)
+                else -> INJECTED_DISPATCHER
+            }
         }
     }
 
     private fun KaSession.callOrigin(call: KtCallExpression, receiver: KtExpression?, hops: Int): String {
         val symbol = call.resolveToCall()?.successfulFunctionCallOrNull()?.symbol ?: return INJECTED_DISPATCHER
-        val key = with(frames) { targetOf(symbol) }?.first
+        val key = symbolResolver.targetOf(this, symbol)?.key
         return when {
-            key == LIMITED_PARALLELISM -> dispatcherOf(receiver, hops) ?: INJECTED_DISPATCHER
-            key == null || !key.startsWith("ext|") -> INJECTED_DISPATCHER
+            key == LIMITED_PARALLELISM -> dispatcherOf(this, receiver, hops) ?: INJECTED_DISPATCHER
+            key == null || !key.startsWith(EXT_PREFIX) -> INJECTED_DISPATCHER
             else -> key
         }
     }
@@ -66,8 +65,8 @@ internal class DispatcherResolver(private val frames: FrameBuilder) {
         // `Dispatchers.IO { ... }` resolves the name to both the property and `invoke`.
         val symbol = name.mainReference.resolveToSymbols().filterIsInstance<KaVariableSymbol>().firstOrNull()
             ?: return INJECTED_DISPATCHER
-        val key = with(frames) { targetOf(symbol) }?.first
-        if (key != null && key.startsWith("ext|")) {
+        val key = symbolResolver.targetOf(this, symbol)?.key
+        if (key != null && key.startsWith(EXT_PREFIX)) {
             return key
         }
 
@@ -76,7 +75,7 @@ internal class DispatcherResolver(private val frames: FrameBuilder) {
         return if (initializer == null || hops >= MAX_HOPS) {
             INJECTED_DISPATCHER
         } else {
-            dispatcherOf(initializer, hops + 1)
+            dispatcherOf(this, initializer, hops + 1)
         }
     }
 }

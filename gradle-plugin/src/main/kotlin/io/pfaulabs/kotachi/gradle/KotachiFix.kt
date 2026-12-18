@@ -31,15 +31,8 @@ abstract class KotachiFix : KotachiTask() {
     @TaskAction
     fun fix() {
         val outcome = run(Fixing(preview.get(), allowDirty.get()))
-        if (outcome.report.isNotEmpty()) {
-            logger.quiet(outcome.report.trimEnd('\n'))
-        }
-
-        if (outcome.messages.isNotBlank()) {
-            logger.error(outcome.messages.trimEnd('\n'))
-        }
-
-        if (outcome.exitCode > 1) {
+        report(outcome)
+        if (outcome.exitCode !in 0..1) {
             throw GradleException("kotachi could not fix this build; see the error above")
         }
     }

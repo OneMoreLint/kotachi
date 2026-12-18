@@ -1,7 +1,6 @@
 # detekt for kotachi's own sources: detekt's defaults plus the overrides below, each with
 # its reason. `./gradlew check` runs it with type resolution (detektMain, detektTest) and
-# fails on any finding. Complexity findings that predate detekt are frozen per module in
-# baseline-<module>.xml; new code meets the defaults.
+# fails on any finding.
 
 style:
   MaxLineLength:
@@ -40,6 +39,10 @@ style:
         value: 'java.io.File.listFiles'
       - reason: 'directory order depends on the file system; sort it'
         value: 'kotlin.io.walk'
+      - reason: 'directory order depends on the file system; sort it'
+        value: 'kotlin.io.walkTopDown'
+      - reason: 'directory order depends on the file system; sort it'
+        value: 'kotlin.io.walkBottomUp'
       - reason: 'directory order depends on the file system; sort it'
         value: 'kotlin.io.path.walk'
       - reason: 'directory order depends on the file system; sort it'

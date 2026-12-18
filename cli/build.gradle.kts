@@ -110,3 +110,12 @@ val installation = configurations.consumable("installation") {
     attributes.attribute(Category.CATEGORY_ATTRIBUTE, objects.named("kotachi-installation"))
 }
 artifacts.add(installation.name, tasks.installDist.map { it.destinationDir }) { builtBy(tasks.installDist) }
+
+// The init script, for the Gradle plugin to bundle instead of reaching into cli's sources.
+val modelInitScript = configurations.consumable("modelInitScript") {
+    attributes.attribute(Category.CATEGORY_ATTRIBUTE, objects.named("kotachi-model-init-script"))
+}
+artifacts.add(
+    modelInitScript.name,
+    layout.projectDirectory.file("src/main/resources/io/pfaulabs/kotachi/kotachi-model.init.gradle"),
+)

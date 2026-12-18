@@ -22,11 +22,13 @@ import java.io.IOException
 import java.io.ObjectInputStream
 import java.lang.management.ManagementFactory
 import java.net.URI
+import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.security.DigestInputStream
 import java.security.MessageDigest
+import java.util.HexFormat
 import javax.inject.Inject
 
 /**
@@ -55,6 +57,9 @@ abstract class KotachiTask : DefaultTask() {
 
     @get:Internal
     abstract val offline: Property<Boolean>
+
+    @get:Internal
+    abstract val kotachiOpts: Property<String>
 
     /** The `kotachi { }` block of settings; absent when the block sets nothing. */
     @get:Input
@@ -111,10 +116,13 @@ abstract class KotachiTask : DefaultTask() {
         val result = File(temporaryDir, "outcome.bin")
         val queue = workers.processIsolation { spec ->
             spec.forkOptions { fork ->
-                val extra = System.getenv("KOTACHI_OPTS").orEmpty().split(' ').filter { it.isNotBlank() }
+                val extra = kotachiOpts.orNull.orEmpty().trim()
+                    .takeIf { it.isNotEmpty() }
+                    ?.split(WHITESPACE)
+                    .orEmpty()
                 // Gradle gives workers 512 MB; the CLI's JVM takes a quarter of the memory, as by default.
                 if (extra.none { it.startsWith("-Xmx") }) {
-                    fork.maxHeapSize = "${physicalMemory() / 4 / MEGABYTE}m"
+                    fork.maxHeapSize = "${workerHeapMb()}m"
                 }
 
                 fork.jvmArgs(jvmArgs() + extra)
@@ -128,6 +136,22 @@ abstract class KotachiTask : DefaultTask() {
         }
         queue.await()
         return ObjectInputStream(result.inputStream()).use { it.readObject() as Outcome }
+    }
+
+    /** Writes [outcome]'s report (to [outputFile] or the console) and logs any error messages. */
+    protected fun report(outcome: Outcome, outputFile: File? = null) {
+        if (outputFile != null) {
+            outputFile.parentFile?.mkdirs()
+            outputFile.writeText(outcome.report)
+        } else if (outcome.report.isNotEmpty()) {
+            logger.quiet(outcome.report.trimEnd('\n'))
+        }
+
+        if (outcome.messages.isNotBlank()) {
+            logger.error(outcome.messages.trimEnd('\n'))
+        }
+
+        outputFile?.let { logger.lifecycle("kotachi report: {}", it) }
     }
 
     private fun removeStaleModels() {
@@ -179,8 +203,13 @@ abstract class KotachiTask : DefaultTask() {
         }
     }
 
-    private fun physicalMemory(): Long =
-        (ManagementFactory.getOperatingSystemMXBean() as com.sun.management.OperatingSystemMXBean).totalMemorySize
+    private fun workerHeapMb(): Long {
+        val bytes = (ManagementFactory.getOperatingSystemMXBean() as? com.sun.management.OperatingSystemMXBean)
+            ?.totalMemorySize
+            ?.takeIf { it > 0L }
+            ?: return DEFAULT_HEAP_MB
+        return (bytes / HEAP_FRACTION / MEGABYTE).coerceIn(MIN_HEAP_MB, MAX_HEAP_MB)
+    }
 
     /** The release install in the Gradle user home, downloaded and unpacked on first use. */
     private fun release(): File {
@@ -204,20 +233,25 @@ abstract class KotachiTask : DefaultTask() {
 
         cache.mkdirs()
         val archive = download(version, cache.toPath())
-        val staging = Files.createTempDirectory(cache.toPath(), "unpack-")
+        var staging: Path? = null
         try {
+            val dir = Files.createTempDirectory(cache.toPath(), "unpack-")
+            staging = dir
             files.copy { spec ->
                 spec.from(archives.tarTree(archives.gzip(archive.toFile())))
-                spec.into(staging.toFile())
+                spec.into(dir.toFile())
             }
-            Files.move(staging.resolve("kotachi-$version"), home.toPath(), StandardCopyOption.ATOMIC_MOVE)
+            moveAtomicallyOrFallback(dir.resolve("kotachi-$version"), home.toPath())
         } catch (raced: IOException) {
             // Another build unpacked the same release first.
             if (!File(home, CLASSPATH_JAR).isFile) {
                 throw raced
             }
         } finally {
-            files.delete { it.delete(staging.toFile(), archive.toFile()) }
+            files.delete { spec ->
+                spec.delete(archive.toFile())
+                staging?.let { spec.delete(it.toFile()) }
+            }
         }
 
         return home
@@ -228,24 +262,50 @@ abstract class KotachiTask : DefaultTask() {
         val uri = URI.create("$RELEASES/v$version/$name")
         logger.lifecycle("Downloading {}", uri)
         val archive = Files.createTempFile(dir, name, ".part")
-        val digest = MessageDigest.getInstance("SHA-256")
-        DigestInputStream(uri.toURL().openStream(), digest).use {
-            Files.copy(it, archive, StandardCopyOption.REPLACE_EXISTING)
-        }
+        var succeeded = false
+        try {
+            val connection = uri.toURL().openConnection().apply {
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = READ_TIMEOUT_MS
+            }
+            val digest = MessageDigest.getInstance("SHA-256")
+            DigestInputStream(connection.getInputStream(), digest).use {
+                Files.copy(it, archive, StandardCopyOption.REPLACE_EXISTING)
+            }
 
-        val actual = digest.digest().joinToString("") { "%02x".format(it) }
-        if (actual != PluginInfo.sha256) {
-            Files.delete(archive)
-            throw GradleException("checksum mismatch for $uri: expected ${PluginInfo.sha256}, got $actual")
-        }
+            val actual = HexFormat.of().formatHex(digest.digest())
+            if (actual != PluginInfo.sha256) {
+                throw GradleException("checksum mismatch for $uri: expected ${PluginInfo.sha256}, got $actual")
+            }
 
-        return archive
+            succeeded = true
+            return archive
+        } finally {
+            if (!succeeded) {
+                Files.deleteIfExists(archive)
+            }
+        }
     }
 
     private companion object {
         const val RELEASES = "https://github.com/PfauLabs/kotachi/releases/download"
         const val CLASSPATH_JAR = "lib/kotachi-classpath.jar"
-        const val MEGABYTE = 1024 * 1024
+        const val MEGABYTE = 1024L * 1024L
+        const val HEAP_FRACTION = 4L
+        const val MIN_HEAP_MB = 512L
+        const val MAX_HEAP_MB = 8192L
+        const val DEFAULT_HEAP_MB = 1024L
+        const val CONNECT_TIMEOUT_MS = 15_000
+        const val READ_TIMEOUT_MS = 60_000
         const val UNSAFE_WARNING_JAVA = 23
+        val WHITESPACE = Regex("\\s+")
+    }
+}
+
+internal fun moveAtomicallyOrFallback(from: Path, to: Path) {
+    try {
+        Files.move(from, to, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+    } catch (ignored: AtomicMoveNotSupportedException) {
+        Files.move(from, to, StandardCopyOption.REPLACE_EXISTING)
     }
 }

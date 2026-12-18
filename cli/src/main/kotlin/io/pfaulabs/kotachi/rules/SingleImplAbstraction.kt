@@ -11,7 +11,7 @@ import java.util.TreeSet
  * Gradle project, and no test double: an indirection every reader pays for and nothing uses. The second
  * implementation it was written for never came.
  */
-object SingleImplAbstraction : Rule {
+internal object SingleImplAbstraction : Rule {
     override val meta = RuleMeta(
         name = "single-impl-abstraction",
         category = "Hollow layers",
@@ -32,7 +32,7 @@ object SingleImplAbstraction : Rule {
     private class Impl(val decl: Decl?, val ref: Ref)
 
     override fun check(program: Program): List<Finding> {
-        val live = UnwiredCode.productionLive(program)
+        val live = program.productionLive
         val mockedTypes = mockFieldTypes(program)
         val findings = ArrayList<Finding>()
         for (decl in program.decls.values) {
@@ -83,12 +83,12 @@ object SingleImplAbstraction : Rule {
     }
 
     private fun isCandidate(program: Program, decl: Decl): Boolean {
-        val abstractClass = decl.kind == DeclKind.CLASS && decl.modality == "abstract"
+        val abstractClass = decl.kind == DeclKind.CLASS && decl.isAbstract
         if (decl.kind != DeclKind.INTERFACE && !abstractClass) {
             return false
         }
 
-        if (decl.flags.any { it in SKIP_FLAGS } || program.isTest(decl) || program.isGenerated(decl)) {
+        if (decl.flags.any { it in SKIP_FLAGS } || !program.isProduction(decl)) {
             return false
         }
 
@@ -114,13 +114,13 @@ object SingleImplAbstraction : Rule {
         val roots = program.models.roots()
         val reflection = program.models.reflection()
         val bp = program.models.boilerplate()
-        return program.hasMatchingAnnotation(decl, roots.entryAnnotations()) ||
-            program.hasMatchingAnnotation(decl, roots.instantiatedAnnotations()) ||
-            program.hasMatchingAnnotation(decl, reflection.serializerTypeAnnotations()) ||
-            program.hasProxyTypeAnnotation(decl) ||
-            program.hasMatchingAnnotation(decl, bp.entityAnnotations()) ||
-            program.hasMatchingAnnotation(decl, bp.beanAnnotations()) ||
-            program.hasRuntimeProjectAnnotation(decl)
+        val hasDirect = program.hasAnyAnnotation(
+            decl,
+            roots.entryAnnotations(),
+            roots.instantiatedAnnotations(),
+            reflection.serializerTypeAnnotations(),
+        ) || program.hasAnyAnnotation(decl, bp.entityAnnotations(), bp.beanAnnotations())
+        return hasDirect || program.hasProxyTypeAnnotation(decl) || program.hasRuntimeProjectAnnotation(decl)
     }
 
     /**
@@ -132,7 +132,7 @@ object SingleImplAbstraction : Rule {
         val supertypeRefs = program.incoming[decl.key].orEmpty().filter { it.kind == RefKind.SUPERTYPE }
         for ((from, refs) in supertypeRefs.groupBy { it.from.orEmpty() }.toSortedMap()) {
             val owner = program.decls[from]
-            val named = owner != null && owner.supertypes.any { it.substringBefore('<') == decl.key }
+            val named = owner != null && owner.supertypes.any { it.rawTypeFqName() == decl.key }
             for ((index, ref) in refs.withIndex()) {
                 impls += Impl(owner.takeIf { named && index == 0 }, ref)
             }
@@ -160,9 +160,9 @@ object SingleImplAbstraction : Rule {
             .filter { field ->
                 program.isTest(field) &&
                     field.kind == DeclKind.PROPERTY &&
-                    program.hasMatchingAnnotation(field, mockAnnos)
+                    program.hasAnyAnnotation(field, mockAnnos)
             }
-            .mapNotNullTo(TreeSet()) { it.returnType?.removeSuffix("?")?.substringBefore('<') }
+            .mapNotNullTo(TreeSet()) { it.returnType?.rawTypeFqName() }
     }
 
     private fun finding(program: Program, decl: Decl, impl: Decl): Finding {

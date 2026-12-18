@@ -35,12 +35,12 @@ class GradleEngine : Engine {
 
     private fun options(request: Request) = Options(
         path = Path.of(request.buildRoot),
-        format = request.format ?: "text",
+        format = request.format?.let(OutputFormat::parse) ?: OutputFormat.TEXT,
         profile = request.profile,
         only = request.only,
         ignore = request.ignore,
         exclude = request.exclude,
-        color = "never",
+        color = ColorMode.NEVER,
         baseline = request.baseline?.let(Path::of),
         writeBaseline = request.writeBaseline?.let(Path::of),
         model = Path.of(request.modelDir),
@@ -57,5 +57,6 @@ class GradleEngine : Engine {
         disableModels = settings.disableModels.orEmpty(),
         modelFiles = settings.modelFiles.orEmpty(),
         metaAnnotations = settings.metaAnnotations,
+        source = SETTINGS_BLOCK,
     )
 }

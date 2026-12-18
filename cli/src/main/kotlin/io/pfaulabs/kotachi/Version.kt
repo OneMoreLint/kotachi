@@ -2,7 +2,7 @@ package io.pfaulabs.kotachi
 
 import java.util.Properties
 
-object Version {
+internal object Version {
     /** The version the build stamped into the distribution (see `gradle.properties`). */
     val current: String by lazy {
         val properties = Properties()

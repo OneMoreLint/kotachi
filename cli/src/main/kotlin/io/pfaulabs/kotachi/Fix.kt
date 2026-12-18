@@ -1,5 +1,6 @@
 package io.pfaulabs.kotachi
 
+import io.pfaulabs.kotachi.rules.Autofix
 import io.pfaulabs.kotachi.rules.FINDING_ORDER
 import io.pfaulabs.kotachi.rules.Finding
 import io.pfaulabs.kotachi.rules.plural
@@ -7,19 +8,17 @@ import io.pfaulabs.kotachi.semantic.Extractor
 import io.pfaulabs.kotachi.semantic.NullWarning
 import io.pfaulabs.kotachi.semantic.Pos
 import io.pfaulabs.kotachi.semantic.UnitModel
+import java.io.IOException
 import java.io.PrintStream
 import java.nio.file.Path
 import java.util.TreeMap
 import java.util.TreeSet
 
 /** `kotachi fix`'s own options, next to the [Options] it shares with `check`. */
-data class FixOptions(val dryRun: Boolean = false, val allowDirty: Boolean = false)
+internal data class FixOptions(val dryRun: Boolean = false, val allowDirty: Boolean = false)
 
 /** The edits of one finding, or of one unused suppression: they go in, or back out, together. */
 internal class Change(val rule: String?, val at: Pos, val label: String, val edits: List<TextEdit>)
-
-/** Fixes run in this order, so that a deletion takes the lines a smaller fix in them would change. */
-private val FIX_ORDER = listOf("unwired-code", "write-only-state", "overwide-contract")
 
 /** Counts in the summary line up in a column this wide. */
 private const val COUNT_WIDTH = 5
@@ -27,12 +26,19 @@ private const val COUNT_WIDTH = 5
 /** Rounds of follow-up edits: removing a `?.` can make the `?:` after it needless in turn. */
 private const val FOLLOW_UP_ROUNDS = 4
 
+/** Fixes run in this order, so that a deletion takes the lines a smaller fix in them would change. */
+private fun fixOrder(autofix: Autofix): Int = when (autofix) {
+    is Autofix.Delete -> 0
+    is Autofix.DeleteWriteOnly -> 1
+    is Autofix.NonNull -> 2
+}
+
 /**
  * Makes the mechanical changes the findings of the selected rules ask for, checks that the result still
  * compiles under kotachi's frontend, backs out (by bisection) the changes that break it, and reports what it
  * did and what is left.
  */
-fun fix(options: Options, fixing: FixOptions, out: PrintStream, err: PrintStream = System.err): Int {
+internal fun fix(options: Options, fixing: FixOptions, out: PrintStream, err: PrintStream = System.err): Int {
     val session = openSession(options, err) { root ->
         if (!fixing.allowDirty) {
             requireCleanTree(root)
@@ -42,7 +48,7 @@ fun fix(options: Options, fixing: FixOptions, out: PrintStream, err: PrintStream
 }
 
 /** [fix] on a build whose model is loaded. */
-fun fix(session: Session, fixing: FixOptions, viaPlugin: Boolean, out: PrintStream, err: PrintStream): Int {
+internal fun fix(session: Session, fixing: FixOptions, viaPlugin: Boolean, out: PrintStream, err: PrintStream): Int {
     val before = when (val analysis = session.analyze(err)) {
         is Analysis.Failed -> {
             err.print(analysis.report)
@@ -59,7 +65,12 @@ fun fix(session: Session, fixing: FixOptions, viaPlugin: Boolean, out: PrintStre
     val fixer = Fixer(session, sources, before.warnings, fileToUnit)
     val fixed = try {
         val kept = fixer.keep(plan.changes, emptyList())
-        val after = if (kept.isEmpty()) before else fixer.apply(kept, err)
+        val after = if (kept.isEmpty()) {
+            sources.restore()
+            before
+        } else {
+            fixer.apply(kept, err)
+        }
         if (fixing.dryRun) {
             sources.restore()
         }
@@ -83,12 +94,17 @@ fun fix(session: Session, fixing: FixOptions, viaPlugin: Boolean, out: PrintStre
 
 /** Refuses a work tree with uncommitted changes, so that the fixes can be reviewed and undone with git. */
 private fun requireCleanTree(root: Path) {
-    val status = runCatching {
+    val status = try {
         runProcess(listOf("git", "status", "--porcelain", "--untracked-files=no", "--", "."), root)
-    }.getOrNull()
+    } catch (_: IOException) {
+        null
+    }
     // A build in a directory git ignores is not under version control either.
-    val ignored = runCatching { runProcess(listOf("git", "check-ignore", "-q", "."), root).exitCode == 0 }
-        .getOrDefault(false)
+    val ignored = try {
+        runProcess(listOf("git", "check-ignore", "-q", "."), root).exitCode == 0
+    } catch (_: IOException) {
+        false
+    }
     if (status == null || status.exitCode != 0 || ignored) {
         throw ToolError("git does not track $root, so the fixes could not be undone; pass --allow-dirty to fix anyway")
     }
@@ -110,9 +126,9 @@ private class Plan(val changes: List<Change>, val unmatched: List<Change>)
  */
 private fun plan(planner: Planner, findings: List<Finding>, notes: List<Note>): Plan {
     val proposed = ArrayList<Pair<Change, Boolean>>()
-    val ordered = findings.filter { it.autofix != null }
-        .sortedWith(compareBy<Finding> { FIX_ORDER.indexOf(it.rule.name) }.then(FINDING_ORDER))
-    for (finding in ordered) {
+    val ordered = findings.mapNotNull { finding -> finding.autofix?.let { finding to it } }
+        .sortedWith(compareBy<Pair<Finding, Autofix>> { fixOrder(it.second) }.thenBy(FINDING_ORDER) { it.first })
+    for ((finding, _) in ordered) {
         val label = "${finding.pos}: ${finding.rule.name}: ${finding.message}"
         val edits = planner.plan(finding)
         proposed += Change(finding.rule.name, finding.pos, label, edits.orEmpty()) to (edits != null)
@@ -130,7 +146,7 @@ private fun plan(planner: Planner, findings: List<Finding>, notes: List<Note>): 
 
 /** Of the [proposed] changes, in order, those that edit what no change before them edits. */
 private fun choose(proposed: List<Pair<Change, Boolean>>): Plan {
-    val taken = ArrayList<TextEdit>()
+    val taken = TreeMap<String, MutableList<TextEdit>>()
     val changes = ArrayList<Change>()
     val unmatched = ArrayList<Change>()
     for ((change, editable) in proposed) {
@@ -139,9 +155,11 @@ private fun choose(proposed: List<Pair<Change, Boolean>>): Plan {
             continue
         }
 
-        val clashes = change.edits.filter { edit -> taken.any { it != edit && it.overlaps(edit) } }
+        val clashes = change.edits.filter { edit ->
+            taken[edit.file].orEmpty().any { it != edit && it.overlaps(edit) }
+        }
         val inDeletion = clashes.isNotEmpty() && change.edits.all { edit ->
-            taken.any { it.text.isEmpty() && it.file == edit.file && it.start <= edit.start && edit.end <= it.end }
+            taken[edit.file].orEmpty().any { it.text.isEmpty() && it.start <= edit.start && edit.end <= it.end }
         }
         when {
             inDeletion -> Unit
@@ -150,7 +168,9 @@ private fun choose(proposed: List<Pair<Change, Boolean>>): Plan {
 
             else -> {
                 changes += change
-                taken += change.edits
+                for (edit in change.edits) {
+                    taken.getOrPut(edit.file) { ArrayList() } += edit
+                }
             }
         }
     }
@@ -181,7 +201,10 @@ private class Draft(private val sources: Sources) {
     /** Where an offset of the original text of [file] is now; null if the changes removed it. */
     fun map(file: String, offset: Int): Int? {
         var at: Int? = offset
-        for (layer in spans[file].orEmpty()) at = at?.let { mapOffset(it, layer) }
+        for (layer in spans[file].orEmpty()) {
+            at = at?.let { mapOffset(it, layer) }
+        }
+
         return at
     }
 }
@@ -221,14 +244,15 @@ private class Fixer(
 
         val all = accepted + candidates
         session.progress.say("checking that ${plural(all.size, "change")} compile")
-        val verdict = verify(all)
-        if (verdict is Verdict.Good) {
-            return candidates
-        }
+        when (val verdict = verify(all)) {
+            is Verdict.Good -> return candidates
 
-        if (candidates.size == 1) {
-            broken += candidates.single() to (verdict as Verdict.Bad).reason
-            return emptyList()
+            is Verdict.Bad -> {
+                if (candidates.size == 1) {
+                    broken += candidates.single() to verdict.reason
+                    return emptyList()
+                }
+            }
         }
 
         val half = candidates.size / 2
@@ -272,7 +296,8 @@ private class Fixer(
             }
 
             val edits = fresh.map { warning ->
-                followUp(warning, draft)?.takeIf { round < FOLLOW_UP_ROUNDS } ?: return Verdict.Bad(
+                val edit = draft.text(warning.pos.file)?.let { followUp(warning, it) }
+                edit?.takeIf { round < FOLLOW_UP_ROUNDS } ?: return Verdict.Bad(
                     "${warning.pos}: the null check `${snippet(draft, warning)}` would be left senseless " +
                         "(${warning.factory}); rewrite it by hand",
                 )
@@ -336,36 +361,6 @@ private class Fixer(
         val lines = Lines(text)
         return text.substring(lines.start(warning.pos), lines.end(warning.pos)).lines().first().trim()
     }
-
-    /**
-     * The edit that resolves a warning: `?.` becomes `.`, `!!` or `?: fallback` goes, and so does an
-     * `if (x == null) ...` that can never run its branch.
-     */
-    private fun followUp(warning: NullWarning, draft: Draft): TextEdit? {
-        val file = warning.pos.file
-        val text = draft.text(file) ?: return null
-        val lines = Lines(text)
-        val start = lines.start(warning.pos)
-        val end = lines.end(warning.pos)
-
-        fun within(token: String): Int? = text.indexOf(token, start).takeIf { it >= 0 && it + token.length <= end }
-
-        return when (warning.factory) {
-            "UNNECESSARY_SAFE_CALL" -> within("?.")?.let { TextEdit(file, it, it + 2, ".") }
-            "UNNECESSARY_NOT_NULL_ASSERTION" -> within("!!")?.let { TextEdit(file, it, it + 2) }
-            "SENSELESS_COMPARISON" -> warning.guard?.let { deleteCode(file, text, lines, it) }
-            "USELESS_ELVIS", "USELESS_ELVIS_RIGHT_IS_NULL" -> deleteElvis(file, text, start, end)
-            else -> null
-        }
-    }
-
-    /** `?: fallback`, the last elvis in `[start, end)` and the space before it, to [end]. */
-    private fun deleteElvis(file: String, text: String, start: Int, end: Int): TextEdit? {
-        val elvis = text.lastIndexOf("?:", end - 2).takeIf { it >= start } ?: return null
-        var from = elvis
-        while (from > 0 && text[from - 1].isWhitespace()) from--
-        return TextEdit(file, from, end)
-    }
 }
 
 private class Fixed(
@@ -388,7 +383,7 @@ private fun render(fixed: Fixed, dryRun: Boolean, viaPlugin: Boolean): String {
         out.append(" in ${plural(files, "file")}")
     }
     out.append('\n')
-    out.append(byRule(findings.map { checkNotNull(it.rule) }))
+    out.append(byRule(findings.mapNotNull { it.rule }))
 
     if (suppressions > 0) {
         out.append("kotachi: $remove ${plural(suppressions, "unused suppression")}\n")
@@ -403,7 +398,9 @@ private fun render(fixed: Fixed, dryRun: Boolean, viaPlugin: Boolean): String {
 
     if (fixed.broken.isNotEmpty()) {
         out.append("kotachi: left ${left(fixed.broken.size)}: the fix breaks the build\n")
-        for ((change, reason) in fixed.broken.sortedBy { it.first.at }) out.append("  ${change.label}\n      $reason\n")
+        for ((change, reason) in fixed.broken.sortedBy { it.first.at }) {
+            out.append("  ${change.label}\n      $reason\n")
+        }
     }
 
     if (fixed.unmatched.isNotEmpty()) {
@@ -411,7 +408,9 @@ private fun render(fixed: Fixed, dryRun: Boolean, viaPlugin: Boolean): String {
             "kotachi: left ${left(fixed.unmatched.size)}: the code is not in a shape kotachi can edit, " +
                 "or another fix changes the same lines\n",
         )
-        for (change in fixed.unmatched.sortedBy { it.at }) out.append("  ${change.label}\n")
+        for (change in fixed.unmatched.sortedBy { it.at }) {
+            out.append("  ${change.label}\n")
+        }
     }
 
     if (fixed.left.isEmpty()) {

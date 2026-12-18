@@ -3,6 +3,7 @@ package io.pfaulabs.kotachi.rules
 import io.pfaulabs.kotachi.semantic.Decl
 import io.pfaulabs.kotachi.semantic.DeclKind
 import io.pfaulabs.kotachi.semantic.Ref
+import java.util.HashMap // determinism: lookup only
 import java.util.SortedSet
 import java.util.TreeMap
 import java.util.TreeSet
@@ -12,7 +13,7 @@ import java.util.TreeSet
  * class does not keep its members alive. Dead declarations that only reference each other
  * are reported once per cluster.
  */
-object UnwiredCode : Rule {
+internal object UnwiredCode : Rule {
     override val meta = RuleMeta(
         name = "unwired-code",
         category = "Dead code",
@@ -23,20 +24,12 @@ object UnwiredCode : Rule {
         fix = "delete the dead cluster, or wire it in from production code",
     )
 
-    /** `@Suppress` ids that mean "this is unused on purpose". */
-    val DEAD_CODE_SUPPRESSIONS: Set<String> = setOf(
-        "unused",
-        "UNUSED",
-        "UnusedPrivateMember",
-        "UnusedPrivateProperty",
-        "UnusedPrivateClass",
-        "UnusedPrivateFunction",
-    )
+    private const val MAX_LISTED = 5
 
     override fun check(program: Program): List<Finding> {
-        val roots = Roots(program)
-        val prodLive = reach(program, roots, includeTests = false, honorSuppressions = true)
-        val allLive = reach(program, roots, includeTests = true, honorSuppressions = true)
+        val roots = program.unwiredRoots
+        val prodLive = program.productionLive
+        val allLive = Reachability(program, roots).live(includeTests = true, honorSuppressions = true)
         val candidates = program.decls.values.filter { isCandidate(roots, it) }
         val dead = candidates.filter { it.key !in allLive }.mapTo(TreeSet()) { it.key }
         val testOnly = candidates.filter { it.key in allLive && it.key !in prodLive }.mapTo(TreeSet()) { it.key }
@@ -49,13 +42,8 @@ object UnwiredCode : Rule {
         return findings
     }
 
-    /** Declarations production code reaches from its entry points; tests left out. */
-    fun productionLive(program: Program): SortedSet<String> =
-        reach(program, Roots(program), includeTests = false, honorSuppressions = true)
-
     private fun isCandidate(roots: Roots, decl: Decl): Boolean {
-        val program = roots.program
-        if (program.isTest(decl) || program.isGenerated(decl)) {
+        if (!roots.program.isProduction(decl)) {
             return false
         }
 
@@ -63,210 +51,71 @@ object UnwiredCode : Rule {
             return false
         }
 
-        if ("ctor-property" in decl.flags && decl.key !in roots.plainCtorProperties) {
+        if (decl.isCtorProperty && decl.key !in roots.plainCtorProperties) {
             return false
         }
 
         // An `actual` stands for its `expect` too (they share a key), so it is reported when neither is used.
-        val skipFlags = setOf("override", "operator", "external")
-        return decl.flags.none { it in skipFlags }
-    }
-
-    private fun reach(
-        program: Program,
-        roots: Roots,
-        includeTests: Boolean,
-        honorSuppressions: Boolean,
-    ): SortedSet<String> {
-        val live = TreeSet<String>()
-        val work = ArrayDeque<String>()
-
-        fun mark(key: String) {
-            if (key in program.decls && live.add(key)) {
-                work.addLast(key)
-            }
-        }
-
-        for (decl in program.decls.values) {
-            if (decl.key in roots.reasons) {
-                mark(decl.key)
-            }
-
-            if (includeTests && program.isTest(decl)) {
-                mark(decl.key)
-            }
-
-            if (honorSuppressions && roots.suppressed(decl)) {
-                mark(decl.key)
-            }
-        }
-
-        for (ref in program.facts.refs) {
-            if (ref.from == null && program.isUse(ref) && (includeTests || !program.isTestRef(ref))) {
-                mark(ref.to)
-            }
-        }
-
-        var beanTargetsByName: Map<String, Set<String>>? = null
-        while (work.isNotEmpty()) {
-            val key = work.removeFirst()
-            val decl = program.decls.getValue(key)
-            decl.parent?.let { mark(it) }
-            val generated = program.isGenerated(decl)
-            for (ref in program.outgoing[key].orEmpty()) {
-                // A named argument (`Window(title = ...)`) passes a value in; it reads nothing.
-                val uses =
-                    program.isUse(ref) && "argument-name" !in ref.flags && (includeTests || !program.isTestRef(ref))
-                if (uses && !(generated && roots.usableOnlyByName(ref.to))) {
-                    mark(ref.to)
-                }
-            }
-
-            for (overridden in decl.overrides) mark(overridden)
-            for (overrider in program.overriders[key].orEmpty()) {
-                val parent = program.decls[overrider]?.parent
-                if (parent == null || parent in live) {
-                    mark(overrider)
-                }
-            }
-
-            for (generatedSub in roots.generatedSubtypes[key].orEmpty()) {
-                mark(generatedSub)
-            }
-
-            beanTargetsByName = enqueueAnnotationTargets(program, roots, decl, beanTargetsByName, ::mark)
-            enqueueChildMembers(program, roots, decl, live, ::mark)
-        }
-
-        return live
+        return !decl.isOverride && "operator" !in decl.flags && "external" !in decl.flags
     }
 
     // ---------------------------------------------------------------------- dead
 
-    private fun deadClusters(program: Program, dead: SortedSet<String>, roots: Roots): List<Finding> {
-        // Fold members into their outermost dead ancestor: a dead class is reported with its members.
-        fun top(key: String): String {
-            var current = key
-            while (true) {
-                val parent = program.decls[current]?.parent ?: return current
-                if (parent !in dead) {
-                    return current
-                }
-
-                current = parent
-            }
+    private fun deadClusters(program: Program, dead: Set<String>, roots: Roots): List<Finding> {
+        val clusters = buildDeadClusters(program, dead)
+        if (clusters.isEmpty()) {
+            return emptyList()
         }
 
-        val tops = dead.mapTo(TreeSet()) { top(it) }
+        val summary = rootSummary(program, roots)
+        return clusters.map { deadFinding(program, it, summary) }
+    }
+
+    private fun buildDeadClusters(program: Program, dead: Set<String>): List<DeadCluster> {
+        val topByKey = HashMap<String, String>() // determinism: lookup only
+        val tops = TreeSet<String>()
         val folded = TreeMap<String, MutableList<String>>()
         for (key in dead) {
-            val t = top(key)
-            if (t != key) {
-                folded.getOrPut(t) { ArrayList() }.add(key)
+            val top = outermostDead(program, dead, key)
+            topByKey[key] = top
+            tops += top
+            if (top != key) {
+                folded.getOrPut(top) { ArrayList() }.add(key)
             }
         }
 
-        val unionFind = TreeMap<String, String>()
-        tops.forEach { unionFind[it] = it }
-
-        fun find(key: String): String {
-            var current = key
-            while (unionFind.getValue(current) != current) current = unionFind.getValue(current)
-            return current
+        val uf = UnionFind(tops)
+        val internalRefs = linkDeadRefs(program, dead, topByKey, uf)
+        val grouped = TreeMap<String, TreeSet<String>>()
+        for (top in tops) {
+            grouped.getOrPut(uf.find(top)) { TreeSet() }.add(top)
         }
 
-        fun union(a: String, b: String) {
-            val ra = find(a)
-            val rb = find(b)
-            if (ra == rb) {
-                return
-            }
-
-            if (ra < rb) {
-                unionFind[rb] = ra
-            } else {
-                unionFind[ra] = rb
-            }
-        }
-
-        val internalRefs = TreeMap<String, MutableList<Ref>>()
-        for (key in dead) {
-            for (ref in program.outgoing[key].orEmpty()) {
-                if (!program.isUse(ref) || ref.to !in dead) {
-                    continue
-                }
-
-                val from = top(key)
-                val to = top(ref.to)
-                if (from == to) {
-                    continue
-                }
-
-                union(from, to)
-                internalRefs.getOrPut(to) { ArrayList() }.add(ref)
-            }
-        }
-
-        val clusters = TreeMap<String, TreeSet<String>>()
-        for (t in tops) clusters.getOrPut(find(t)) { TreeSet() }.add(t)
-
-        val findings = ArrayList<Finding>()
-        for (members in clusters.values) {
+        return grouped.values.mapNotNull { members ->
             val decls = members.map { program.decls.getValue(it) }
-            if (decls.size == 1 && decls[0].visibility == "private" && folded[decls[0].key].isNullOrEmpty()) {
+            if (decls.size == 1 && decls[0].isPrivate && folded[decls[0].key].isNullOrEmpty()) {
                 // A lone unused private declaration is the compiler's and detekt's job.
-                continue
+                return@mapNotNull null
             }
 
             val anchor = decls
                 .sortedWith(compareBy({ internalRefs[it.key].orEmpty().isNotEmpty() }, { it.pos }))
                 .first()
-            findings += deadFinding(program, anchor, decls, folded, internalRefs, roots)
+            DeadCluster(anchor, decls, folded, internalRefs)
         }
-
-        return findings
     }
 
-    private fun deadFinding(
-        program: Program,
-        anchor: Decl,
-        members: List<Decl>,
-        folded: Map<String, List<String>>,
-        internalRefs: Map<String, List<Ref>>,
-        roots: Roots,
-    ): Finding {
+    private fun deadFinding(program: Program, cluster: DeadCluster, rootSummary: String): Finding {
+        val anchor = cluster.anchor
+        val members = cluster.members
         val name = describe(program, anchor)
-        val nested = members.sumOf { folded[it.key].orEmpty().size }
+        val nested = members.sumOf { cluster.folded[it.key].orEmpty().size }
         val nestedNote = if (nested > 0) " (with ${plural(nested, "member")})" else ""
         val message = if (members.size == 1) {
             "$name is never used: nothing reachable from an entry point refers to it$nestedNote"
         } else {
             "$name and ${plural(members.size - 1, "more declaration")} are never used: " +
                 "only dead code refers to them$nestedNote"
-        }
-        val evidence = ArrayList<String>()
-        evidence += "entry points considered: ${rootSummary(program, roots)}"
-        if (members.size > 1) {
-            val listed = members.sortedBy { it.pos }
-            for (member in listed.take(MAX_LISTED)) {
-                val via = internalRefs[member.key].orEmpty().firstOrNull()
-                val viaText = via?.from?.let { from -> program.decls[from] }?.let {
-                    " (used only by `${program.displayName(it)}` at ${via.pos})"
-                }.orEmpty()
-                evidence += "cluster member ${describe(program, member)} at ${member.pos}$viaText"
-            }
-
-            if (listed.size > MAX_LISTED) {
-                evidence += "and ${listed.size - MAX_LISTED} more cluster members"
-            }
-        }
-
-        for (member in members) {
-            val nestedKeys = folded[member.key].orEmpty()
-            if (nestedKeys.isNotEmpty()) {
-                val names = listed(nestedKeys.map { "`${program.decls.getValue(it).name}`" }, MAX_LISTED)
-                evidence += "members of `${member.name}` that go with it: $names"
-            }
         }
 
         // A constructor property is passed by call sites, and an `actual` without its `expect` breaks the build.
@@ -282,22 +131,52 @@ object UnwiredCode : Rule {
             key = anchor.key,
             message = message,
             pos = anchor.pos,
-            evidence = evidence,
+            evidence = clusterEvidence(program, cluster, rootSummary),
             fix = fix,
             legitIf = deadLegitIf(program, anchor),
             autofix = if (deletable) Autofix.Delete(members.map { it.key }) else null,
         )
     }
 
+    private fun clusterEvidence(program: Program, cluster: DeadCluster, rootSummary: String): List<String> {
+        val members = cluster.members
+        val evidence = ArrayList<String>()
+        evidence += "entry points considered: $rootSummary"
+        if (members.size > 1) {
+            val listedMembers = members.sortedBy { it.pos }
+            for (member in listedMembers.take(MAX_LISTED)) {
+                val via = cluster.internalRefs[member.key].orEmpty().firstOrNull()
+                val viaText = via?.from?.let { from -> program.decls[from] }?.let {
+                    " (used only by `${program.displayName(it)}` at ${via.pos})"
+                }.orEmpty()
+                evidence += "cluster member ${describe(program, member)} at ${member.pos}$viaText"
+            }
+
+            if (listedMembers.size > MAX_LISTED) {
+                evidence += "and ${listedMembers.size - MAX_LISTED} more cluster members"
+            }
+        }
+
+        for (member in members) {
+            val nestedKeys = cluster.folded[member.key].orEmpty()
+            if (nestedKeys.isNotEmpty()) {
+                val names = listed(nestedKeys.map { "`${program.decls.getValue(it).name}`" }, MAX_LISTED)
+                evidence += "members of `${member.name}` that go with it: $names"
+            }
+        }
+
+        return evidence
+    }
+
     private fun rootSummary(program: Program, roots: Roots): String {
         val byReason = TreeMap<String, MutableList<Decl>>()
-        for ((key, reason) in roots.reasons) {
+        for ((key, root) in roots.reasons) {
             val decl = program.decls.getValue(key)
             if (decl.parent != null && decl.parent in roots.reasons) {
                 continue
             }
 
-            byReason.getOrPut(reason) { ArrayList() }.add(decl)
+            byReason.getOrPut(root.label) { ArrayList() }.add(decl)
         }
 
         if (byReason.isEmpty()) {
@@ -324,7 +203,7 @@ object UnwiredCode : Rule {
                 continue
             }
 
-            if (decl.annotations.any { it.endsWith(".VisibleForTesting") }) {
+            if (decl.annotationUses.any { it.fqName.endsWith(".VisibleForTesting") }) {
                 continue
             }
 
@@ -372,7 +251,7 @@ object UnwiredCode : Rule {
             return emptyList()
         }
 
-        val prodLiveWithout = reach(program, roots, includeTests = false, honorSuppressions = false)
+        val prodLiveWithout = Reachability(program, roots).live(includeTests = false, honorSuppressions = false)
         val findings = ArrayList<Finding>()
         for (suppression in blankets) {
             val hidden = program.decls.values.filter { decl ->
@@ -420,122 +299,100 @@ object UnwiredCode : Rule {
 
         return "$kind`${program.displayName(decl)}`"
     }
-
-    private const val MAX_LISTED = 5
 }
 
-fun plural(count: Int, noun: String): String = if (count == 1) "1 $noun" else "$count ${pluralNoun(noun)}"
+private class DeadCluster(
+    val anchor: Decl,
+    val members: List<Decl>,
+    val folded: Map<String, List<String>>,
+    val internalRefs: Map<String, List<Ref>>,
+)
 
-private fun pluralNoun(noun: String): String = when {
-    noun.endsWith("y") && !noun.endsWith("ey") -> noun.dropLast(1) + "ies"
-    noun.endsWith("s") || noun.endsWith("sh") || noun.endsWith("ch") -> noun + "es"
-    else -> noun + "s"
-}
+private class UnionFind(keys: Iterable<String>) {
+    private val parent = TreeMap<String, String>()
 
-private fun enqueueAnnotationTargets(
-    program: Program,
-    roots: Roots,
-    decl: Decl,
-    beanTargetsByName: Map<String, Set<String>>?,
-    mark: (String) -> Unit,
-): Map<String, Set<String>>? {
-    if (decl.annotationUses.isEmpty()) {
-        return beanTargetsByName
+    init {
+        for (key in keys) {
+            parent[key] = key
+        }
     }
 
-    AnnotationRefResolver.enqueueMemberRefs(program, decl) { targetKey ->
-        roots.reasons.putIfAbsent(targetKey, "annotation reference")
-        mark(targetKey)
-    }
-    return AnnotationRefResolver.enqueueExprRefs(program, decl, beanTargetsByName) { targetKey ->
-        roots.reasons.putIfAbsent(targetKey, "annotation expression")
-        mark(targetKey)
-    }
-}
+    fun find(key: String): String {
+        var root = key
+        while (parent.getValue(root) != root) {
+            root = parent.getValue(root)
+        }
 
-private fun enqueueChildMembers(
-    program: Program,
-    roots: Roots,
-    decl: Decl,
-    live: Set<String>,
-    mark: (String) -> Unit,
-) {
-    val directGraphqlFields = if (decl.kind in TYPE_KINDS) {
-        program.graphqlTypeFields[decl.name].orEmpty()
-    } else {
-        emptySet()
+        var current = key
+        while (current != root) {
+            val next = parent.getValue(current)
+            parent[current] = root
+            current = next
+        }
+
+        return root
     }
-    val reason = roots.reasons[decl.key]
-    val rootOverridesLive = reason != null && reason != INSTANTIATED && !program.isGenerated(decl)
-    for (child in program.children[decl.key].orEmpty()) {
-        val member = program.decls.getValue(child)
-        // A class invoked through an external boundary (entry point, SPI, Java) is used through its supertypes.
-        // DI-instantiated beans and generated adapters only keep overrides of live or external supertypes alive.
-        val frameworkUse = rootOverridesLive && "override" in member.flags
-        val graphqlUse = program.allGraphqlFields.isNotEmpty() &&
-            matchesGraphqlField(member, program.allGraphqlFields, directGraphqlFields)
-        val alongWith = child in roots.selfRegistering || child in roots.deferred ||
-            comesAliveWithParent(roots, member, live)
-        if (frameworkUse || graphqlUse || alongWith) {
-            mark(child)
+
+    fun union(a: String, b: String) {
+        val ra = find(a)
+        val rb = find(b)
+        if (ra == rb) {
+            return
+        }
+
+        if (ra < rb) {
+            parent[rb] = ra
+        } else {
+            parent[ra] = rb
         }
     }
 }
 
-private fun comesAliveWithParent(roots: Roots, member: Decl, live: Set<String>): Boolean =
-    member.kind == DeclKind.ENUM_ENTRY ||
-        member.kind == DeclKind.COMPANION ||
-        ("ctor-property" in member.flags && member.key !in roots.plainCtorProperties) ||
-        "operator" in member.flags ||
-        member.overrides.any { it.startsWith("ext|") || it in live }
+/** Outermost dead ancestor of [key]: folds dead members into their enclosing dead class. */
+private fun outermostDead(program: Program, dead: Set<String>, key: String): String {
+    var current = key
+    while (true) {
+        val parent = program.decls[current]?.parent ?: return current
+        if (parent !in dead) {
+            return current
+        }
 
-private fun matchesGraphqlField(
-    member: Decl,
-    allGraphqlFields: Set<String>,
-    directGraphqlFields: Set<String>,
-): Boolean {
-    if (member.visibility == "private") {
-        return false
+        current = parent
     }
-
-    val name = member.name
-    if (member.kind == DeclKind.PROPERTY) {
-        return name in directGraphqlFields || (member.visibility == "public" && name in allGraphqlFields)
-    }
-
-    if (member.kind != DeclKind.FUN || member.visibility != "public") {
-        return false
-    }
-
-    if (member.params.isEmpty() && member.returnType != null && member.returnType != "kotlin.Unit") {
-        return name in allGraphqlFields ||
-            matchesPrefixedProperty(name, "get", allGraphqlFields) ||
-            matchesPrefixedProperty(name, "is", allGraphqlFields)
-    }
-
-    return member.params.size == 1 && matchesPrefixedProperty(name, "set", allGraphqlFields)
 }
 
-private fun matchesPrefixedProperty(methodName: String, prefix: String, fieldNames: Set<String>): Boolean {
-    if (methodName.length <= prefix.length || !methodName.startsWith(prefix)) {
-        return false
+private fun linkDeadRefs(
+    program: Program,
+    dead: Set<String>,
+    topByKey: Map<String, String>,
+    uf: UnionFind,
+): Map<String, List<Ref>> {
+    val internalRefs = TreeMap<String, ArrayList<Ref>>()
+    for (key in dead) {
+        for (ref in program.outgoing[key].orEmpty()) {
+            if (!program.isUse(ref) || ref.to !in dead) {
+                continue
+            }
+
+            val from = topByKey.getValue(key)
+            val to = topByKey.getValue(ref.to)
+            if (from == to) {
+                continue
+            }
+
+            uf.union(from, to)
+            internalRefs.getOrPut(to) { ArrayList() }.add(ref)
+        }
     }
 
-    val first = methodName[prefix.length]
-    if (!first.isUpperCase()) {
-        return false
-    }
-
-    val rest = methodName.substring(prefix.length)
-    val prop = first.lowercaseChar() + rest.substring(1)
-    return prop in fieldNames || rest in fieldNames
+    return internalRefs
 }
 
 private fun deadLegitIf(program: Program, anchor: Decl): String {
     val customAnnos = program.customAnnotations(anchor)
     if (customAnnos.isNotEmpty()) {
         val quoted = customAnnos.joinToString(", ") { "\"$it\"" }
-        val key = if (anchor.kind in TYPE_KINDS) "entry_annotations" else "binding_annotations"
+        val key = if (anchor.isType) "entry_annotations" else "binding_annotations"
         return "invoked by a custom framework annotation ($quoted) — add it to `[models.roots] $key` " +
             "in `kotachi.toml`, or add `// kotachi-ignore[unwired-code]: <who calls it>` above it"
     }

@@ -7,9 +7,11 @@ import org.jetbrains.kotlin.analysis.api.symbols.KaConstructorSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaSymbol
 import org.jetbrains.kotlin.analysis.api.types.KaClassType
 import org.jetbrains.kotlin.name.ClassId
-import java.util.HashMap // determinism: lookup only
-import java.util.HashSet // determinism: lookup only
+import java.util.HashMap
+import java.util.HashSet
 import java.util.TreeSet
+
+private data class MethodTarget(val ownerFq: String, val methodName: String, val ownerClassId: ClassId?)
 
 /**
  * Classifies external calls against declarative [SemanticModels] (blocking calls with subtype
@@ -39,27 +41,34 @@ internal class SemanticCallClassifier(models: SemanticModels) {
         wallClockCalls = CallSpecMatcher.compile(callSpecs)
     }
 
-    fun KaSession.classifyExternalCall(symbol: KaSymbol, hasArgs: Boolean, flags: MutableSet<String>) {
-        val (ownerFq, methodName, ownerClassId) = resolveOwnerAndMethod(symbol) ?: return
-        var resolvedSupertypes: Set<String>? = null
-        val supertypes: () -> Set<String> = {
-            resolvedSupertypes ?: ownerClassId?.let { supertypeFqNames(it) }.orEmpty().also {
-                resolvedSupertypes = it
+    /** Clears per-unit supertype cache while keeping precompiled [CallSpecMatcher]s reused across units. */
+    fun clearUnitCache() {
+        supertypeCache.clear()
+    }
+
+    fun classifyExternalCall(session: KaSession, symbol: KaSymbol, hasArgs: Boolean, flags: MutableSet<String>) {
+        with(session) {
+            val (ownerFq, methodName, ownerClassId) = resolveOwnerAndMethod(symbol) ?: return
+            var resolvedSupertypes: Set<String>? = null
+            val supertypes: () -> Set<String> = {
+                resolvedSupertypes ?: ownerClassId?.let { supertypeFqNames(it) }.orEmpty().also {
+                    resolvedSupertypes = it
+                }
             }
-        }
 
-        if (!nonBlocking.matches(ownerFq, methodName, supertypes) &&
-            blocking.matches(ownerFq, methodName, supertypes)
-        ) {
-            flags += "blocking"
-        }
+            if (!nonBlocking.matches(ownerFq, methodName, supertypes) &&
+                blocking.matches(ownerFq, methodName, supertypes)
+            ) {
+                flags += "blocking"
+            }
 
-        if (sleep.matchesDirect(ownerFq, methodName)) {
-            flags += "sleep"
-        }
+            if (sleep.matchesDirect(ownerFq, methodName)) {
+                flags += "sleep"
+            }
 
-        if (isWallClock(ownerFq, methodName, hasArgs)) {
-            flags += "wall-clock"
+            if (isWallClock(ownerFq, methodName, hasArgs)) {
+                flags += "wall-clock"
+            }
         }
     }
 
@@ -75,17 +84,17 @@ internal class SemanticCallClassifier(models: SemanticModels) {
         return !(methodName == "now" && hasArgs) && wallClockCalls.matchesDirect(ownerFq, methodName)
     }
 
-    private fun resolveOwnerAndMethod(symbol: KaSymbol): Triple<String, String, ClassId?>? = when (symbol) {
+    private fun resolveOwnerAndMethod(symbol: KaSymbol): MethodTarget? = when (symbol) {
         is KaConstructorSymbol -> {
             val classId = symbol.containingClassId ?: return null
-            Triple(classId.asFqNameString(), "<init>", classId)
+            MethodTarget(classId.asFqNameString(), "<init>", classId)
         }
 
         is KaCallableSymbol -> {
             val callableId = symbol.callableId ?: return null
             val classId = callableId.classId
             val owner = classId?.asFqNameString() ?: callableId.packageName.asString()
-            Triple(owner, callableId.callableName.asString(), classId)
+            MethodTarget(owner, callableId.callableName.asString(), classId)
         }
 
         else -> null

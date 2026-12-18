@@ -33,6 +33,15 @@ import org.jetbrains.kotlin.psi.psiUtil.getQualifiedExpressionForSelectorOrThis
 
 private val INCREMENT_TOKENS = setOf(KtTokens.PLUSPLUS, KtTokens.MINUSMINUS)
 
+/** Walks up through enclosing [KtParenthesizedExpression]s and returns the outermost one (or [expression]). */
+internal fun outermostParenthesized(expression: KtExpression): KtExpression {
+    var current = expression
+    while (true) {
+        val parent = current.parent as? KtParenthesizedExpression ?: return current
+        current = parent
+    }
+}
+
 /**
  * Whether [expression]'s value is used. The last expression of a lambda is the lambda's result,
  * which counts only if the call it is passed to has its own result used: `synchronized(lock) { hits++ }`
@@ -58,17 +67,10 @@ internal fun KaSession.resultUsed(expression: KtExpression): Boolean {
 }
 
 internal fun assignmentTarget(name: KtSimpleNameExpression): KtExpression {
-    var target: KtExpression = name
     val parent = name.parent
-    if (parent is KtQualifiedExpression && parent.selectorExpression == name) {
-        target = parent
-    }
-
-    while (target.parent is KtParenthesizedExpression) {
-        target = target.parent as KtExpression
-    }
-
-    return target
+    val qualified = parent is KtQualifiedExpression && parent.selectorExpression == name
+    val target: KtExpression = if (qualified) parent else name
+    return outermostParenthesized(target)
 }
 
 internal fun isWrite(name: KtSimpleNameExpression): Boolean {
@@ -141,8 +143,7 @@ internal fun deadGuard(comparison: PsiElement): KtIfExpression? {
         return null
     }
 
-    var condition: PsiElement = binary
-    while (condition.parent is KtParenthesizedExpression) condition = condition.parent
+    val condition = outermostParenthesized(binary)
     val container = condition.parent as? KtContainerNode ?: return null
     val statement = container.parent as? KtIfExpression ?: return null
     val inBlock = statement.parent is KtBlockExpression && statement.parent.parent !is KtFunctionLiteral

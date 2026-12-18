@@ -5,11 +5,13 @@ import io.pfaulabs.kotachi.semantic.Extractor
 import io.pfaulabs.kotachi.semantic.ProgramFacts
 import io.pfaulabs.kotachi.semantic.ProjectModel
 import kotlinx.serialization.json.Json
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
 import java.security.MessageDigest
 import java.time.Instant
+import java.util.HexFormat
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 import kotlin.test.Test
@@ -41,31 +43,28 @@ class UnitCacheTest {
     }
 
     @Test
-    fun `cold, warm, leaf edit, upstream edit, and error runs stay exact`() {
+    fun `cold, warm, leaf edit, upstream edit, and error runs stay exact`(@TempDir cacheDir: Path) {
         val case = Fixtures.repoRoot.resolve("tests/fixtures/unwired-code/reported")
         val run = Fixtures.prepare(case, "unit-cache/reported")
-        val cacheDir = Files.createTempDirectory(Path.of(System.getProperty("kotachi.scratch")), "unit-cache")
+        val env = TestEnv(run.loaded.model, jdkOf(run.loaded), cacheDir)
+        val baseline = verifyColdAndWarm(env)
+
+        val appMainKt = run.dir.resolve("app/src/main/kotlin/demo/app/Main.kt")
+        val handlersKt = run.dir.resolve("core/src/main/kotlin/demo/core/Handlers.kt")
+        val originalApp = appMainKt.readText()
+        val originalHandlers = handlersKt.readText()
 
         try {
-            val env = TestEnv(run.loaded.model, jdkOf(run.loaded), cacheDir)
-            val baseline = verifyColdAndWarm(env)
-
-            val appMainKt = run.dir.resolve("app/src/main/kotlin/demo/app/Main.kt")
-            val handlersKt = run.dir.resolve("core/src/main/kotlin/demo/core/Handlers.kt")
-            val originalApp = appMainKt.readText()
-            val originalHandlers = handlersKt.readText()
-
             verifyLeafEdit(env, appMainKt, originalApp)
             verifyUpstreamEdit(env, handlersKt, originalHandlers)
             verifyCompilerError(env, appMainKt, originalApp)
-
+        } finally {
             appMainKt.writeText(originalApp)
             handlersKt.writeText(originalHandlers)
-            val recovered = assertOk(Extractor(env.model, env.jdk, cacheDir = env.cacheDir).extract())
-            assertSameExtraction(baseline, recovered, "recovered run differs from baseline")
-        } finally {
-            cacheDir.toFile().deleteRecursively()
         }
+
+        val recovered = assertOk(Extractor(env.model, env.jdk, cacheDir = env.cacheDir).extract())
+        assertSameExtraction(baseline, recovered, "recovered run differs from baseline")
     }
 
     private fun verifyColdAndWarm(env: TestEnv): ExtractionResult.Ok {
@@ -144,8 +143,6 @@ private fun unitCacheFile(cacheRoot: Path, repoRoot: String, unitId: String): Pa
 }
 
 private fun sha256Prefix(value: String): String {
-    val digest = MessageDigest.getInstance("SHA-256")
-    return digest.digest(value.toByteArray(Charsets.UTF_8))
-        .joinToString("") { "%02x".format(it) }
-        .take(HASH_PREFIX_LENGTH)
+    val digest = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
+    return HexFormat.of().formatHex(digest).take(HASH_PREFIX_LENGTH)
 }

@@ -2,9 +2,10 @@ package io.pfaulabs.kotachi.semantic
 
 import io.pfaulabs.deslop.jvm.bytecode.BytecodeRefScanner
 import io.pfaulabs.deslop.jvm.scan.ExternalResourceScanner
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.HashSet // determinism: lookup only
+import java.util.HashSet
 import java.util.TreeMap
 import java.util.TreeSet
 import kotlin.io.path.extension
@@ -19,6 +20,8 @@ internal val DOTTED_NAME = Regex("""[A-Za-z_][A-Za-z0-9_]*(?:[.$][A-Za-z_][A-Za-
 internal val SOURCE_IMPORT =
     Regex("""^\s*import\s+(?:static\s+)?([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+)""", RegexOption.MULTILINE)
 
+internal val SIBLING_SOURCE_EXTS = setOf("java", "groovy", "scala")
+
 /** The name a Kotlin declaration introduces, after its keyword, type parameters and receiver. */
 private val KOTLIN_DECLARED_NAME = Regex(
     """\b(?:fun|val|var|class|interface|object|typealias)\s+""" +
@@ -30,6 +33,8 @@ private const val STUB_MARKER_WINDOW = 2_000
 
 /** Resources are scanned for class names; anything larger is data, not configuration. */
 private const val MAX_SCANNED_RESOURCE_BYTES = 1_000_000L
+
+private const val TRIPLE_QUOTE = "\"\"\""
 
 private val BINARY_EXTENSIONS = setOf(
     "png",
@@ -114,13 +119,11 @@ private fun scanExtraTextResources(resourceDirs: List<Path>, out: MutableSet<Str
         walkSorted(resourceDir)
             .filter { isScannedResource(it) }
             .forEach { file ->
-                val text = runCatching { file.readText() }.getOrNull() ?: return@forEach
+                val text = readTextOrNull(file) ?: return@forEach
                 DOTTED_NAME.findAll(text).forEach { out += it.value.replace('$', '.') }
             }
     }
 }
-
-private val SIBLING_SOURCE_EXTS = setOf("java", "groovy", "scala")
 
 private fun scanSiblingSources(
     root: Path,
@@ -136,7 +139,7 @@ private fun scanSiblingSources(
         walkSorted(root.resolve(dir))
             .filter { it.extension in extensions }
             .forEach { file ->
-                val text = file.readText()
+                val text = readTextOrNull(file) ?: return@forEach
                 if (!STUB_MARKER.containsMatchIn(text.take(STUB_MARKER_WINDOW))) {
                     if (scanIdentifiers) {
                         ExternalResourceScanner.scanSourceFileIdentifiers(text, identifiers)
@@ -148,14 +151,14 @@ private fun scanSiblingSources(
     }
 }
 
-private const val TRIPLE_QUOTE = "\"\"\""
-
 private fun scanSourceStringFqNames(text: String, out: MutableSet<String>) {
     var i = 0
     while (i < text.length) {
         val c = text[i]
+        val next = text.getOrNull(i + 1)
         i = when {
-            c == '/' -> skipSlashComment(text, i)
+            c == '/' && next == '/' -> text.indexOf('\n', i).let { if (it < 0) text.length else it + 1 }
+            c == '/' && next == '*' -> text.indexOf("*/", i + 2).let { if (it < 0) text.length else it + 2 }
             c == '"' -> scanQuotedLiteral(text, i, out)
             c == '\'' -> literalEnd(text, i)
             else -> i + 1
@@ -163,23 +166,14 @@ private fun scanSourceStringFqNames(text: String, out: MutableSet<String>) {
     }
 }
 
-private fun skipSlashComment(text: String, start: Int): Int = when (text.getOrNull(start + 1)) {
-    '/' -> text.indexOf('\n', start).let { if (it < 0) text.length else it + 1 }
-    '*' -> text.indexOf("*/", start + 2).let { if (it < 0) text.length else it + 2 }
-    else -> start + 1
-}
-
 private fun scanQuotedLiteral(text: String, start: Int, out: MutableSet<String>): Int {
-    if (text.startsWith(TRIPLE_QUOTE, start)) {
-        val bodyStart = start + TRIPLE_QUOTE.length
-        val close = text.indexOf(TRIPLE_QUOTE, bodyStart)
-        val end = if (close < 0) text.length else close
-        ExternalResourceScanner.scanTextForFqNames(text.substring(bodyStart, end), out)
-        return minOf(end + TRIPLE_QUOTE.length, text.length)
-    }
-
     val end = literalEnd(text, start)
-    ExternalResourceScanner.scanTextForFqNames(text.substring(start + 1, end), out)
+    val content = if (text.startsWith(TRIPLE_QUOTE, start)) {
+        text.substring(start + TRIPLE_QUOTE.length, end).removeSuffix(TRIPLE_QUOTE)
+    } else {
+        text.substring(minOf(start + 1, end), end)
+    }
+    ExternalResourceScanner.scanTextForFqNames(content, out)
     return end
 }
 
@@ -188,7 +182,7 @@ private fun scanInactiveRoots(root: Path, unit: UnitModel, out: MutableSet<Strin
         walkSorted(root.resolve(inactiveRoot))
             .filter { it.extension == "java" || it.extension == "kt" }
             .forEach { file ->
-                val text = file.readText()
+                val text = readTextOrNull(file) ?: return@forEach
                 if (file.extension == "kt") {
                     // A declaration is no use: an `actual fun` for another target declares the name it shares.
                     val code = KOTLIN_DECLARED_NAME.replace(withoutComments(text)) {
@@ -202,7 +196,7 @@ private fun scanInactiveRoots(root: Path, unit: UnitModel, out: MutableSet<Strin
     }
 }
 
-/** [text] with `//` and `/* */` comments blanked out; string and character literals are kept. */
+/** [text] with `//` and `/* */` comments removed (block comments become a space); literals are kept. */
 internal fun withoutComments(text: String): String {
     val out = StringBuilder(text.length)
     var i = 0
@@ -212,7 +206,10 @@ internal fun withoutComments(text: String): String {
         i = when {
             c == '/' && next == '/' -> text.indexOf('\n', i).let { if (it < 0) text.length else it }
 
-            c == '/' && next == '*' -> text.indexOf("*/", i + 2).let { if (it < 0) text.length else it + 2 }
+            c == '/' && next == '*' -> {
+                out.append(' ')
+                text.indexOf("*/", i + 2).let { if (it < 0) text.length else it + 2 }
+            }
 
             c == '"' || c == '\'' -> {
                 val end = literalEnd(text, i)
@@ -230,8 +227,22 @@ internal fun withoutComments(text: String): String {
     return out.toString()
 }
 
-/** The index after the string or character literal that opens at [start]. */
+/** The index after the string (single- or triple-quoted) or character literal that opens at [start]. */
 private fun literalEnd(text: String, start: Int): Int {
+    if (text.startsWith(TRIPLE_QUOTE, start)) {
+        val close = text.indexOf(TRIPLE_QUOTE, start + TRIPLE_QUOTE.length)
+        if (close < 0) {
+            return text.length
+        }
+
+        var end = close + TRIPLE_QUOTE.length
+        while (end < text.length && text[end] == '"') {
+            end++
+        }
+
+        return end
+    }
+
     val quote = text[start]
     var i = start + 1
     while (i < text.length && text[i] != quote && text[i] != '\n') {
@@ -241,8 +252,25 @@ private fun literalEnd(text: String, start: Int): Int {
     return minOf(i + 1, text.length)
 }
 
-internal fun isScannedResource(path: Path): Boolean =
-    Files.size(path) < MAX_SCANNED_RESOURCE_BYTES && path.extension !in BINARY_EXTENSIONS
+internal fun isScannedResource(path: Path): Boolean {
+    if (path.extension.lowercase() in BINARY_EXTENSIONS) {
+        return false
+    }
+
+    val size = try {
+        Files.size(path)
+    } catch (_: IOException) {
+        return false
+    }
+
+    return size < MAX_SCANNED_RESOURCE_BYTES
+}
+
+private fun readTextOrNull(path: Path): String? = try {
+    path.readText()
+} catch (_: IOException) {
+    null
+}
 
 /** The files under [dir], sorted; none when it is not a directory. */
 @Suppress("ForbiddenMethodCall") // sorted before anyone sees the order

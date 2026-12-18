@@ -41,7 +41,7 @@ internal class StubReader(private val pos: (PsiElement) -> Pos) {
         } ?: return null
         val comments = comments(function)
         val owner = function.getStrictParentOfType<KtClassOrObject>()
-        val classComments = owner?.let { leading(it) + listOfNotNull(it.docComment) }.orEmpty()
+        val classComments = owner?.let { leadingComments(it) + listOfNotNull(it.docComment) }.orEmpty()
             .mapNotNull { cleanComment(it.text) }
         if (comments.isEmpty() && classComments.isEmpty()) {
             return null
@@ -156,34 +156,10 @@ internal class StubReader(private val pos: (PsiElement) -> Pos) {
     /** Comments inside the function and its KDoc, and those right above it and after it on its last line. */
     private fun comments(function: KtNamedFunction): List<String> {
         val found = ArrayList<PsiComment>()
-        found += leading(function)
+        found += leadingComments(function)
         found += PsiTreeUtil.collectElementsOfType(function, PsiComment::class.java).sortedBy { it.textOffset }
-        trailing(function)?.let { found += it }
+        trailingComment(function)?.let { found += it }
         return found.distinct().mapNotNull { cleanComment(it.text) }
-    }
-
-    /** Comments directly above [element], with no blank line in between. */
-    private fun leading(element: PsiElement): List<PsiComment> {
-        val result = ArrayList<PsiComment>()
-        var sibling = element.prevSibling
-        while (sibling is PsiComment || (sibling is PsiWhiteSpace && sibling.text.count { it == '\n' } <= 1)) {
-            if (sibling is PsiComment) {
-                result += sibling
-            }
-
-            sibling = sibling.prevSibling
-        }
-
-        return result.reversed()
-    }
-
-    private fun trailing(element: PsiElement): PsiComment? {
-        var sibling = element.nextSibling
-        while (sibling is PsiWhiteSpace && !sibling.text.contains('\n')) {
-            sibling = sibling.nextSibling
-        }
-
-        return sibling as? PsiComment
     }
 
     private companion object {
@@ -213,6 +189,31 @@ internal class StubReader(private val pos: (PsiElement) -> Pos) {
             "java.util.Collections.emptyMap",
         )
     }
+}
+
+/** Comments directly above [element], with no blank line in between, in source order. */
+internal fun leadingComments(element: PsiElement): List<PsiComment> {
+    val result = ArrayList<PsiComment>()
+    var sibling = element.prevSibling
+    while (sibling is PsiComment || (sibling is PsiWhiteSpace && sibling.text.count { it == '\n' } <= 1)) {
+        if (sibling is PsiComment) {
+            result += sibling
+        }
+
+        sibling = sibling.prevSibling
+    }
+
+    return result.reversed()
+}
+
+/** The comment immediately after [element] on the same line, if any. */
+internal fun trailingComment(element: PsiElement): PsiComment? {
+    var sibling = element.nextSibling
+    while (sibling is PsiWhiteSpace && !sibling.text.contains('\n')) {
+        sibling = sibling.nextSibling
+    }
+
+    return sibling as? PsiComment
 }
 
 /** Comment text without `//`, `/*`, `*/` and leading `*`, on one line. */

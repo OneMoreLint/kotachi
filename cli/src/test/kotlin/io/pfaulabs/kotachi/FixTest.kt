@@ -3,6 +3,7 @@ package io.pfaulabs.kotachi
 import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestFactory
+import org.junit.jupiter.api.io.TempDir
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream
 import java.nio.file.Files
@@ -16,6 +17,7 @@ import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
 import kotlin.io.path.readText
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -58,21 +60,106 @@ class FixTest {
     }
 
     @Test
-    fun `a work tree with uncommitted changes is refused`() {
+    fun `a work tree with uncommitted changes is refused`(@TempDir dir: Path) {
+        assertEquals(0, runProcess(listOf("git", "init"), dir).exitCode)
+        assertEquals(0, runProcess(listOf("git", "config", "user.email", "test@example.com"), dir).exitCode)
+        assertEquals(0, runProcess(listOf("git", "config", "user.name", "Test"), dir).exitCode)
+        val settings = dir.resolve("settings.gradle.kts")
+        Files.writeString(settings, """rootProject.name = "dirty"""" + "\n")
+        assertEquals(0, runProcess(listOf("git", "add", "settings.gradle.kts"), dir).exitCode)
+        assertEquals(0, runProcess(listOf("git", "commit", "-m", "init"), dir).exitCode)
+        Files.writeString(settings, """rootProject.name = "changed"""" + "\n")
+
         val out = ByteArrayOutputStream()
         val err = ByteArrayOutputStream()
-        val dir = Files.createTempDirectory(Path.of(System.getProperty("kotachi.scratch")), "dirty")
-        Files.writeString(dir.resolve("settings.gradle.kts"), """rootProject.name = "dirty"""" + "\n")
-        val code = run(listOf("fix", dir.toString()), PrintStream(out), PrintStream(err))
+        val outStream = PrintStream(out, true, Charsets.UTF_8)
+        val errStream = PrintStream(err, true, Charsets.UTF_8)
+        val code = guarded(errStream) { run(listOf("fix", dir.toString()), outStream, errStream) }
+        val errText = err.toString(Charsets.UTF_8)
         assertEquals(EXIT_ERROR, code)
-        assertTrue("pass --allow-dirty" in err.toString(), err.toString())
+        assertTrue("uncommitted changes" in errText, errText)
+        assertTrue("pass --allow-dirty" in errText, errText)
+    }
+
+    @Test
+    fun `files are restored on disk when every fix fails compilation`(@TempDir root: Path) {
+        val original = """
+            package demo
+
+            fun main() {
+                println(widen("x"))
+            }
+
+            fun widen(value: String?): String {
+                var copy = value
+                copy = null
+                return copy ?: "none"
+            }
+        """.trimIndent() + "\n"
+        writeFile(root, "src/main/kotlin/demo/Main.kt", original)
+
+        val loaded = LoadedModel(testProjectModel(root), emptyList())
+        val session = Session(Config(), listOf("overwide-contract"), emptySet(), loaded, silentProgress())
+        val out = ByteArrayOutputStream()
+        val err = ByteArrayOutputStream()
+        val code = fix(
+            session,
+            FixOptions(dryRun = false, allowDirty = true),
+            viaPlugin = false,
+            PrintStream(out, true, Charsets.UTF_8),
+            PrintStream(err, true, Charsets.UTF_8),
+        )
+        val summary = out.toString(Charsets.UTF_8)
+        assertEquals(EXIT_FINDINGS, code)
+        assertTrue("fixed 0 findings" in summary, summary)
+        assertTrue("the fix breaks the build" in summary, summary)
+        assertEquals(original, root.resolve("src/main/kotlin/demo/Main.kt").readText())
+    }
+
+    @Test
+    fun `hasNoCode skips comments, headers and file annotations without swallowing code`() {
+        val emptyFiles = listOf(
+            "",
+            "   \n\t",
+            """
+                // line comment
+                /* a /* b */ c */
+            """.trimIndent(),
+            """
+                package demo
+                import a.b.c
+                import a.b.* as D
+            """.trimIndent(),
+            """
+                @file:Suppress("X")
+                @file:[JvmName("Foo") OptIn(Experimental::class)]
+                package demo
+            """.trimIndent(),
+        )
+        for (text in emptyFiles) {
+            assertTrue(hasNoCode(text), "expected code-free: $text")
+        }
+
+        val codeFiles = listOf(
+            "package demo; fun keep() {}",
+            "package demo;",
+            """@file:Suppress("X") class Keep""",
+            """@file:JvmName("a)") class Keep""",
+            "/* a /* b */",
+            "packageName",
+            "package demo\nfun keep() {}\n",
+        )
+        for (text in codeFiles) {
+            assertFalse(hasNoCode(text), "expected code present: $text")
+        }
     }
 
     private fun fix(run: FixtureRun, options: FixOptions): Pair<Int, String> {
         val config = Config.load(run.dir)
-        val session = Session(config, selectRules(Options(run.dir), config), emptySet(), run.loaded, Progress(false))
+        val err = PrintStream(ByteArrayOutputStream(), true, Charsets.UTF_8)
+        val selected = selectRules(Options(run.dir), config)
+        val session = Session(config, selected, emptySet(), run.loaded, Progress(false, err))
         val out = ByteArrayOutputStream()
-        val err = PrintStream(ByteArrayOutputStream())
         val code = fix(session, options, viaPlugin = false, PrintStream(out, true, Charsets.UTF_8), err)
         return code to out.toString(Charsets.UTF_8)
     }

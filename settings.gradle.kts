@@ -19,8 +19,12 @@ dependencyResolutionManagement {
     }
 }
 
-if (providers.gradleProperty("localCore").isPresent && file("../deslop-jvm-core").exists()) {
-    includeBuild("../deslop-jvm-core")
+if (providers.gradleProperty("localCore").isPresent) {
+    val localCoreDir = file("../deslop-jvm-core")
+    check(localCoreDir.exists()) {
+        "-PlocalCore was set, but ${localCoreDir.absolutePath} does not exist"
+    }
+    includeBuild(localCoreDir)
 }
 
 include(":engine-api", ":semantic", ":cli", ":detekt-rules", ":kotachi-gradle-plugin")

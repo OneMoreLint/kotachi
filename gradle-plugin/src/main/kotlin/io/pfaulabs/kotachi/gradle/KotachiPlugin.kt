@@ -12,7 +12,6 @@ import org.gradle.api.provider.ValueSource
 import org.gradle.api.provider.ValueSourceParameters
 import java.io.File
 import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 
 /**
  * Applied in settings.gradle(.kts). Applies the init script the CLI uses, so every project gets
@@ -35,7 +34,9 @@ class KotachiPlugin : Plugin<Settings> {
 
         val cacheDir = File(gradle.gradleUserHomeDir, "kotachi/dists")
         val offline = gradle.startParameter.isOffline
-        val toml = settings.providers.fileContents(settings.layout.rootDirectory.file("kotachi.toml")).asText
+        val tomlExclude = settings.providers.of(TomlExcludeSource::class.java) {
+            it.parameters.file.set(File(buildRoot, "kotachi.toml").absolutePath)
+        }
         // Every project's path comes from settings, since a project may not look at the others
         // (isolated projects).
         gradle.settingsEvaluated { evaluated ->
@@ -44,8 +45,8 @@ class KotachiPlugin : Plugin<Settings> {
             val cliExclude = gradle.startParameter.taskRequests.any { req ->
                 req.args.any { it == "--exclude" || it.startsWith("--exclude=") }
             }
-            val tomlExclude = configuration == null && toml.orNull?.let { EXCLUDE_KEY.containsMatchIn(it) } == true
-            val needArtifacts = configuration?.exclude?.isNotEmpty() == true || cliExclude || tomlExclude
+            val hasTomlExclude = configuration == null && tomlExclude.get()
+            val needArtifacts = configuration?.exclude?.isNotEmpty() == true || cliExclude || hasTomlExclude
             extra.set("kotachi.modelDir", modelDir.absolutePath)
             extra.set("kotachi.version", PluginInfo.version)
             extra.set("kotachi.needArtifacts", needArtifacts.toString())
@@ -57,7 +58,53 @@ class KotachiPlugin : Plugin<Settings> {
     }
 }
 
-private val EXCLUDE_KEY = Regex("""(?m)^\s*exclude\s*=""")
+private val EXCLUDE_KEY = Regex("""exclude\s*=""")
+private val EMPTY_ARRAY = Regex("""^\[\s*]$""")
+
+/** Returns true when [text] sets a non-empty top-level `exclude` key before any `[table]` header. */
+internal fun hasTopLevelTomlExclude(text: String): Boolean {
+    val lines = text.lineSequence().iterator()
+    while (lines.hasNext()) {
+        val trimmed = stripTomlComment(lines.next()).trim()
+        if (trimmed.isEmpty()) {
+            continue
+        }
+
+        if (trimmed.startsWith("[")) {
+            return false
+        }
+
+        val match = EXCLUDE_KEY.matchAt(trimmed, 0) ?: continue
+        val rest = StringBuilder(trimmed.substring(match.range.last + 1).trim())
+        while (rest.startsWith("[") && !rest.contains("]") && lines.hasNext()) {
+            rest.append(' ').append(stripTomlComment(lines.next()).trim())
+        }
+
+        if (!EMPTY_ARRAY.matches(rest.toString().trim())) {
+            return true
+        }
+    }
+
+    return false
+}
+
+private fun stripTomlComment(line: String): String {
+    var quote = '\u0000'
+    var i = 0
+    while (i < line.length) {
+        val c = line[i]
+        when {
+            quote == '"' && c == '\\' -> i++
+            quote != '\u0000' && c == quote -> quote = '\u0000'
+            quote == '\u0000' && (c == '"' || c == '\'') -> quote = c
+            quote == '\u0000' && c == '#' -> return line.substring(0, i)
+        }
+
+        i++
+    }
+
+    return line
+}
 
 private fun projectPaths(project: ProjectDescriptor): List<String> =
     listOf(project.path) + project.children.sortedBy { it.path }.flatMap { projectPaths(it) }
@@ -106,6 +153,7 @@ private class AddTasks(
         task.distributionHome.set(project.providers.gradleProperty("kotachi.home"))
         task.cacheDir.set(cacheDir)
         task.offline.set(offline)
+        task.kotachiOpts.set(project.providers.environmentVariable("KOTACHI_OPTS"))
         task.settings.set(settings)
         task.dependsOn(projectPaths.map { "${it.removeSuffix(":")}:kotachiModel" })
     }
@@ -127,14 +175,35 @@ abstract class InitScriptSource : ValueSource<String, InitScriptSource.Parameter
         }
 
         dir.mkdirs()
-        val temp = File.createTempFile(INIT_SCRIPT, ".tmp", dir)
-        temp.writeBytes(text)
-        Files.move(temp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        val temp = File.createTempFile(INIT_SCRIPT, ".tmp", dir).toPath()
+        try {
+            Files.write(temp, text)
+            moveAtomicallyOrFallback(temp, target.toPath())
+        } finally {
+            Files.deleteIfExists(temp)
+        }
+
         return target.absolutePath
     }
 
     private companion object {
         const val INIT_SCRIPT = "kotachi-model.init.gradle"
+    }
+}
+
+/** Checks whether `kotachi.toml` sets a non-empty top-level `exclude`, without fingerprinting the whole file. */
+internal abstract class TomlExcludeSource : ValueSource<Boolean, TomlExcludeSource.Parameters> {
+    interface Parameters : ValueSourceParameters {
+        val file: Property<String>
+    }
+
+    override fun obtain(): Boolean {
+        val file = File(parameters.file.get())
+        if (!file.isFile) {
+            return false
+        }
+
+        return hasTopLevelTomlExclude(file.readText())
     }
 }
 

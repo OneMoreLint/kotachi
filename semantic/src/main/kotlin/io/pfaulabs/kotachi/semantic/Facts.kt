@@ -6,7 +6,32 @@ import kotlinx.serialization.Serializable
  * Bumped on every change to the shape or meaning of [ProgramFacts]. Facts with another
  * version are never read: they come from another kotachi and are treated as absent.
  */
-const val FACTS_FORMAT_VERSION = 15
+const val FACTS_FORMAT_VERSION = 16
+
+/** Prefix on [Ref.to], [Decl.overrides], [Decl.supertypes], and [Frame.callee] for targets outside the project. */
+const val EXT_PREFIX = "ext|"
+
+/** [Frame.dispatcher] of a dispatcher kotachi cannot follow: a parameter, a `var`, a project function's result. */
+const val INJECTED_DISPATCHER = "<injected>"
+
+/** Compiler diagnostic factory names for null handling that the static type already rules out. */
+object NullWarnings {
+    const val UNNECESSARY_SAFE_CALL = "UNNECESSARY_SAFE_CALL"
+    const val UNNECESSARY_NOT_NULL_ASSERTION = "UNNECESSARY_NOT_NULL_ASSERTION"
+    const val USELESS_ELVIS = "USELESS_ELVIS"
+    const val USELESS_ELVIS_RIGHT_IS_NULL = "USELESS_ELVIS_RIGHT_IS_NULL"
+    const val SENSELESS_COMPARISON = "SENSELESS_COMPARISON"
+    const val SENSELESS_NULL_IN_WHEN = "SENSELESS_NULL_IN_WHEN"
+
+    val ALL: Set<String> = setOf(
+        UNNECESSARY_SAFE_CALL,
+        UNNECESSARY_NOT_NULL_ASSERTION,
+        USELESS_ELVIS,
+        USELESS_ELVIS_RIGHT_IS_NULL,
+        SENSELESS_COMPARISON,
+        SENSELESS_NULL_IN_WHEN,
+    )
+}
 
 /**
  * Everything the rules know about a program, extracted in one run from one build model.
@@ -95,8 +120,29 @@ data class Directive(
 /** A source range: 1-based lines and columns (UTF-16 units, like the Kotlin compiler). */
 @Serializable
 data class Pos(val file: String, val line: Int, val col: Int, val endLine: Int, val endCol: Int) : Comparable<Pos> {
-    override fun compareTo(other: Pos): Int =
-        compareValuesBy(this, other, { it.file }, { it.line }, { it.col }, { it.endLine }, { it.endCol })
+    override fun compareTo(other: Pos): Int {
+        var cmp = file.compareTo(other.file)
+        if (cmp != 0) {
+            return cmp
+        }
+
+        cmp = line.compareTo(other.line)
+        if (cmp != 0) {
+            return cmp
+        }
+
+        cmp = col.compareTo(other.col)
+        if (cmp != 0) {
+            return cmp
+        }
+
+        cmp = endLine.compareTo(other.endLine)
+        if (cmp != 0) {
+            return cmp
+        }
+
+        return endCol.compareTo(other.endCol)
+    }
 
     override fun toString(): String = "$file:$line:$col"
 }
@@ -131,7 +177,7 @@ data class Decl(
     val visibility: String,
     val modality: String,
     /**
-     * Sorted markers: override, suspend, abstract, operator, ctor-property, main, extension, var, delegated,
+     * Sorted markers: override, suspend, abstract, operator, ctor-property, main, var, delegated,
      * custom-getter, custom-setter, pure-initializer (a property whose initializer, if any, has no effects), ...
      */
     val flags: List<String> = emptyList(),
@@ -153,10 +199,7 @@ data class Decl(
      * (`ext|com.github.ajalt.clikt.parameters.options.option` for `by option("--x").int()`).
      */
     val delegate: String? = null,
-) {
-    /** Resolved class names of the annotations on this declaration, opt-in and DSL markers left out. */
-    val annotations: List<String> get() = annotationUses.map { it.fqName }
-}
+)
 
 /** One annotation application on a declaration or parameter, with its meta-annotations and string arguments. */
 @Serializable
@@ -200,8 +243,8 @@ data class Ref(
     val pos: Pos,
     /**
      * `test`: from a test unit. `generated`: from generated code or to a plugin-generated member.
-     * Calls: `with-args` (given value arguments), `polling` (in the body of a `while`/`do-while` loop,
-     * of a `for` loop that `break`s, or of a `repeat` that `return`s).
+     * Calls: `polling` (in the body of a `while`/`do-while` loop, of a `for` loop that `break`s,
+     * or of a `repeat` that `return`s), plus declarative model flags (`blocking`, `sleep`, `wall-clock`).
      * `argument-name`: the name of a named argument, as `port` in `Config(port = 1)`; it passes a value in.
      * `value-used`: a `++`/`--` whose result is used, as in `"thread${count++}"`; it reads as well as writes.
      */
@@ -230,10 +273,54 @@ data class Ref(
      */
     val statement: Pos? = null,
 ) : Comparable<Ref> {
-    override fun compareTo(other: Ref): Int =
-        compareValuesBy(this, other, { it.pos }, { it.to }, { it.kind }, { it.from.orEmpty() }, {
-            it.flags.joinToString(",")
-        })
+    override fun compareTo(other: Ref): Int {
+        var cmp = pos.compareTo(other.pos)
+        if (cmp != 0) {
+            return cmp
+        }
+
+        cmp = to.compareTo(other.to)
+        if (cmp != 0) {
+            return cmp
+        }
+
+        cmp = kind.compareTo(other.kind)
+        if (cmp != 0) {
+            return cmp
+        }
+
+        cmp = compareValues(from, other.from)
+        if (cmp != 0) {
+            return cmp
+        }
+
+        cmp = compareList(flags, other.flags, String::compareTo)
+        if (cmp != 0) {
+            return cmp
+        }
+
+        cmp = compareList(args, other.args, ::compareArg)
+        if (cmp != 0) {
+            return cmp
+        }
+
+        cmp = compareList(frames, other.frames, ::compareFrame)
+        if (cmp != 0) {
+            return cmp
+        }
+
+        cmp = compareValues(argOf, other.argOf)
+        if (cmp != 0) {
+            return cmp
+        }
+
+        cmp = compareList(flowsInto, other.flowsInto, String::compareTo)
+        if (cmp != 0) {
+            return cmp
+        }
+
+        return compareValues(statement, other.statement)
+    }
 }
 
 @Serializable
@@ -308,3 +395,78 @@ data class Stub(
     /** The comments above its class and the class's KDoc: they describe the class, not only this function. */
     val classComments: List<String> = emptyList(),
 )
+
+private inline fun <T> compareList(a: List<T>, b: List<T>, compare: (T, T) -> Int): Int {
+    val common = minOf(a.size, b.size)
+    for (i in 0 until common) {
+        val cmp = compare(a[i], b[i])
+        if (cmp != 0) {
+            return cmp
+        }
+    }
+
+    return a.size.compareTo(b.size)
+}
+
+private fun compareArg(a: Arg, b: Arg): Int {
+    var cmp = a.param.compareTo(b.param)
+    if (cmp != 0) {
+        return cmp
+    }
+
+    cmp = a.nullable.compareTo(b.nullable)
+    if (cmp != 0) {
+        return cmp
+    }
+
+    cmp = a.nullLiteral.compareTo(b.nullLiteral)
+    if (cmp != 0) {
+        return cmp
+    }
+
+    cmp = a.pos.compareTo(b.pos)
+    if (cmp != 0) {
+        return cmp
+    }
+
+    return compareValues(a.forwards, b.forwards)
+}
+
+private fun compareFrame(a: Frame, b: Frame): Int {
+    var cmp = a.kind.compareTo(b.kind)
+    if (cmp != 0) {
+        return cmp
+    }
+
+    cmp = compareValues(a.callee, b.callee)
+    if (cmp != 0) {
+        return cmp
+    }
+
+    cmp = compareList(a.calleeArgs, b.calleeArgs, String::compareTo)
+    if (cmp != 0) {
+        return cmp
+    }
+
+    cmp = compareValues(a.dispatcher, b.dispatcher)
+    if (cmp != 0) {
+        return cmp
+    }
+
+    cmp = a.suspend.compareTo(b.suspend)
+    if (cmp != 0) {
+        return cmp
+    }
+
+    cmp = a.inline.compareTo(b.inline)
+    if (cmp != 0) {
+        return cmp
+    }
+
+    cmp = compareList(a.chained, b.chained, String::compareTo)
+    if (cmp != 0) {
+        return cmp
+    }
+
+    return compareValues(a.pos, b.pos)
+}

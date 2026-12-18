@@ -2,6 +2,7 @@ package io.pfaulabs.kotachi.rules
 
 import io.pfaulabs.kotachi.semantic.Decl
 import io.pfaulabs.kotachi.semantic.DeclKind
+import io.pfaulabs.kotachi.semantic.EXT_PREFIX
 import io.pfaulabs.kotachi.semantic.Frame
 import io.pfaulabs.kotachi.semantic.INJECTED_DISPATCHER
 import io.pfaulabs.kotachi.semantic.Pos
@@ -15,7 +16,7 @@ import java.util.TreeMap
  * directly or through plain (non-suspend) project functions, without moving the work to a
  * blocking-friendly dispatcher.
  */
-object BlockingInAsync : Rule {
+internal object BlockingInAsync : Rule {
     override val meta = RuleMeta(
         name = "blocking-in-async",
         category = "Async safety",
@@ -34,8 +35,8 @@ object BlockingInAsync : Rule {
         /** Part of the declaration's own body. */
         data object Body : Context
 
-        /** Inside a suspend lambda that is a coroutine body (index among the declaration's coroutine bodies). */
-        data class Coroutine(val frame: Frame) : Context
+        /** Inside a suspend lambda that is a coroutine body passed to [callee]. */
+        data class Coroutine(val callee: String, val pos: Pos?) : Context
 
         /** Moved to a dispatcher meant for blocking work. */
         data object Offloaded : Context
@@ -44,66 +45,73 @@ object BlockingInAsync : Rule {
         data object Elsewhere : Context
     }
 
+    private class CoroutineGroup(val callee: String, val refs: MutableList<Ref> = ArrayList())
+
+    private class CallStep(val ref: Ref, val chain: List<Ref>)
+
+    private data class Hit(val chain: List<Ref>, val blocking: Ref)
+
+    private class FindingHeader(val key: String, val message: String, val pos: Pos)
+
     override fun check(program: Program): List<Finding> {
         val graph = CallGraph(program)
+        return checkSuspendFunctions(graph) + checkCoroutineBodies(graph)
+    }
+
+    private fun checkSuspendFunctions(graph: CallGraph): List<Finding> {
+        val program = graph.program
         val findings = ArrayList<Finding>()
-        // Suspend functions.
         for (decl in program.decls.values) {
             if (decl.kind != DeclKind.FUN || "suspend" !in decl.flags || "main" in decl.flags) {
                 continue
             }
 
-            if (program.isTest(decl) || program.isGenerated(decl)) {
-                continue
-            }
-
-            if (graph.alwaysOffloadedByCallers(decl.key)) {
+            if (!program.isProduction(decl) || graph.alwaysOffloadedByCallers(decl.key)) {
                 continue
             }
 
             val body = program.outgoing[decl.key].orEmpty().filter { graph.context(it) == Context.Body }
             val hits = graph.blockingFrom(body, decl.key)
             if (hits.isNotEmpty()) {
-                findings += finding(program, decl, null, hits)
-            }
-        }
-
-        // Coroutine bodies: suspend lambdas inside any production declaration.
-        for (decl in program.decls.values) {
-            if (program.isTest(decl) || program.isGenerated(decl)) {
-                continue
-            }
-
-            val byCoroutine = TreeMap<Pos, MutableList<Ref>>()
-            val frameByPos = TreeMap<Pos, Frame>()
-            for (ref in program.outgoing[decl.key].orEmpty()) {
-                if (ref.kind != RefKind.CALL) {
-                    continue
-                }
-
-                val context = graph.context(ref) as? Context.Coroutine ?: continue
-                val at = context.frame.pos ?: ref.pos
-                byCoroutine.getOrPut(at) { ArrayList() }.add(ref)
-                frameByPos.putIfAbsent(at, context.frame)
-            }
-
-            val seenCallees = TreeMap<String, Int>()
-            for ((at, refs) in byCoroutine) {
-                val frame = frameByPos.getValue(at)
-                val callee = frame.callee.orEmpty()
-                val ordinal = (seenCallees[callee] ?: 0) + 1
-                seenCallees[callee] = ordinal
-                val hits = graph.blockingFrom(refs, decl.key)
-                if (hits.isNotEmpty()) {
-                    findings += finding(program, decl, frame, hits, "$callee:$ordinal")
-                }
+                findings += suspendFinding(program, decl, hits)
             }
         }
 
         return findings
     }
 
-    private class Hit(val chain: List<Ref>, val blocking: Ref)
+    private fun checkCoroutineBodies(graph: CallGraph): List<Finding> {
+        val program = graph.program
+        val findings = ArrayList<Finding>()
+        for (decl in program.decls.values) {
+            if (!program.isProduction(decl)) {
+                continue
+            }
+
+            val groups = TreeMap<Pos, CoroutineGroup>()
+            for (ref in program.outgoing[decl.key].orEmpty()) {
+                if (ref.kind != RefKind.CALL) {
+                    continue
+                }
+
+                val context = graph.context(ref) as? Context.Coroutine ?: continue
+                val at = context.pos ?: ref.pos
+                groups.getOrPut(at) { CoroutineGroup(context.callee) }.refs += ref
+            }
+
+            val seenCallees = TreeMap<String, Int>()
+            for (group in groups.values) {
+                val ordinal = (seenCallees[group.callee] ?: 0) + 1
+                seenCallees[group.callee] = ordinal
+                val hits = graph.blockingFrom(group.refs, decl.key)
+                if (hits.isNotEmpty()) {
+                    findings += coroutineFinding(program, decl, group.callee, ordinal, hits)
+                }
+            }
+        }
+
+        return findings
+    }
 
     private class CallGraph(val program: Program) {
         private val sem = program.models.semanticModels()
@@ -112,6 +120,7 @@ object BlockingInAsync : Rule {
 
         fun context(ref: Ref): Context {
             for (frame in ref.frames) {
+                val callee = frame.callee
                 when {
                     // A local function runs where the code around it calls it.
                     frame.kind == "local-fun" -> continue
@@ -120,14 +129,14 @@ object BlockingInAsync : Rule {
 
                     frame.inline -> continue
 
-                    isBlockingBridge(frame.callee) -> return Context.Elsewhere
+                    isBlockingBridge(callee) -> return Context.Elsewhere
 
                     isBlockingScheduler(frame.dispatcher) -> return Context.Offloaded
 
                     offloadedByChain(frame) -> return Context.Offloaded
 
                     // A suspend lambda handed to no call (a default value, a property) runs where its caller runs it.
-                    frame.suspend && frame.callee != null -> return Context.Coroutine(frame)
+                    frame.suspend && callee != null -> return Context.Coroutine(callee, frame.pos)
 
                     else -> return Context.Elsewhere
                 }
@@ -154,7 +163,7 @@ object BlockingInAsync : Rule {
                 return true
             }
 
-            val fq = dispatcher.removePrefix("ext|")
+            val fq = dispatcher.removePrefix(EXT_PREFIX)
             return blockingSchedulers.any { token -> fq == token || fq.endsWith(".$token") }
         }
 
@@ -178,13 +187,13 @@ object BlockingInAsync : Rule {
          * (`store.load()` through an interface). With several, which one runs is the caller's choice.
          */
         private fun soleImplementation(callee: Decl): List<String> {
-            if (callee.modality != "abstract") {
+            if (!callee.isAbstract) {
                 return emptyList()
             }
 
             val implementations = program.overriders[callee.key].orEmpty().mapNotNull { program.decls[it] }
                 .filter { !program.isTest(it) }
-            val sole = implementations.singleOrNull()?.takeIf { it.modality != "abstract" }
+            val sole = implementations.singleOrNull()?.takeIf { !it.isAbstract }
             return listOfNotNull(sole?.key)
         }
 
@@ -192,36 +201,12 @@ object BlockingInAsync : Rule {
         fun blockingFrom(start: List<Ref>, root: String): List<Hit> {
             val hits = ArrayList<Hit>()
             val seen = sortedSetOf(root)
-            var layer = start.map { it to emptyList<Ref>() }
+            var layer = start.map { CallStep(it, emptyList()) }
             var depth = 0
             while (layer.isNotEmpty() && depth <= MAX_DEPTH) {
-                val next = ArrayList<Pair<Ref, List<Ref>>>()
-                for ((ref, chain) in layer) {
-                    if (ref.kind != RefKind.CALL) {
-                        continue
-                    }
-
-                    val target = ref.to
-                    if (target.startsWith("ext|")) {
-                        if ("blocking" in ref.flags) {
-                            hits += Hit(chain, ref)
-                        }
-
-                        continue
-                    }
-
-                    val callee = program.decls[target] ?: continue
-                    // A suspend callee is a root of its own and is reported there.
-                    if ("suspend" in callee.flags || !seen.add(target)) {
-                        continue
-                    }
-
-                    val bodies = listOf(target) + soleImplementation(callee)
-                    for (inner in bodies.flatMap { program.outgoing[it].orEmpty() }) {
-                        if (context(inner) == Context.Body) {
-                            next += inner to (chain + ref)
-                        }
-                    }
+                val next = ArrayList<CallStep>()
+                for (step in layer) {
+                    expandCall(step, seen, hits, next)
                 }
 
                 layer = next
@@ -229,6 +214,39 @@ object BlockingInAsync : Rule {
             }
 
             return hits.distinctBy { it.blocking.pos }
+        }
+
+        private fun expandCall(
+            step: CallStep,
+            seen: MutableSet<String>,
+            hits: MutableList<Hit>,
+            next: MutableList<CallStep>,
+        ) {
+            val ref = step.ref
+            if (ref.kind != RefKind.CALL) {
+                return
+            }
+
+            if (ref.isExternal) {
+                if ("blocking" in ref.flags) {
+                    hits += Hit(step.chain, ref)
+                }
+
+                return
+            }
+
+            val callee = program.decls[ref.to] ?: return
+            // A suspend callee is a root of its own and is reported there.
+            if ("suspend" in callee.flags || !seen.add(ref.to)) {
+                return
+            }
+
+            val bodies = listOf(ref.to) + soleImplementation(callee)
+            for (inner in bodies.flatMap { program.outgoing[it].orEmpty() }) {
+                if (context(inner) == Context.Body) {
+                    next += CallStep(inner, step.chain + ref)
+                }
+            }
         }
     }
 
@@ -242,43 +260,51 @@ object BlockingInAsync : Rule {
         else -> "wrap the blocking call in `withContext(Dispatchers.IO)`, or use a non-blocking equivalent"
     }
 
-    private fun finding(
+    private fun suspendFinding(program: Program, decl: Decl, hits: List<Hit>): Finding {
+        val summary = describeBlockingHits(hits)
+        val header = FindingHeader(
+            key = decl.key,
+            message = "suspend function `${program.displayName(decl)}` $summary",
+            pos = decl.pos,
+        )
+        return buildFinding(program, header, hits)
+    }
+
+    private fun coroutineFinding(
         program: Program,
         decl: Decl,
-        coroutine: Frame?,
+        callee: String,
+        ordinal: Int,
         hits: List<Hit>,
-        frameId: String? = null,
     ): Finding {
-        val name = program.displayName(decl)
-        val blockingNames = hits.map { it.blocking.to.removePrefix("ext|") }.distinct()
+        val summary = describeBlockingHits(hits)
+        val builder = simpleName(callee)
+        val header = FindingHeader(
+            key = "${decl.key}#coroutine:$callee:$ordinal",
+            message = "coroutine body passed to `$builder` in `${program.displayName(decl)}` $summary",
+            pos = hits.first().let { (it.chain.firstOrNull() ?: it.blocking).pos },
+        )
+        return buildFinding(program, header, hits)
+    }
+
+    private fun describeBlockingHits(hits: List<Hit>): String {
+        val blockingNames = hits.map { it.blocking.externalFqName }.distinct()
         val shownNames = blockingNames.joinToString(", ") { "`$it`" }
-        val direct = hits.all { it.chain.isEmpty() }
-        val how = if (direct) "calls" else "reaches"
-        val (message, pos, key) = if (coroutine == null) {
-            Triple(
-                "suspend function `$name` " +
-                    "$how blocking ${if (blockingNames.size == 1) "function" else "functions"} $shownNames",
-                decl.pos,
-                decl.key,
-            )
-        } else {
-            val builder = simpleName(checkNotNull(coroutine.callee))
-            Triple(
-                "coroutine body passed to `$builder` in `$name` $how blocking " +
-                    "${if (blockingNames.size == 1) "function" else "functions"} $shownNames",
-                hits.first().let { (it.chain.firstOrNull() ?: it.blocking).pos },
-                "${decl.key}#coroutine:$frameId",
-            )
-        }
+        val how = if (hits.all { it.chain.isEmpty() }) "calls" else "reaches"
+        val noun = if (blockingNames.size == 1) "function" else "functions"
+        return "$how blocking $noun $shownNames"
+    }
+
+    private fun buildFinding(program: Program, header: FindingHeader, hits: List<Hit>): Finding {
         val evidence = ArrayList<String>()
         for (hit in hits.take(SHOWN_CALLS)) {
             if (hit.chain.isEmpty()) {
-                evidence += "`${hit.blocking.to.removePrefix("ext|")}` called at ${hit.blocking.pos}"
+                evidence += "`${hit.blocking.externalFqName}` called at ${hit.blocking.pos}"
             } else {
                 val steps = hit.chain.joinToString(" -> ") { ref ->
                     "`${program.decls[ref.to]?.let { program.displayName(it) } ?: ref.to}` (${ref.pos})"
                 }
-                evidence += "call chain: $steps -> `${hit.blocking.to.removePrefix("ext|")}` at ${hit.blocking.pos}"
+                evidence += "call chain: $steps -> `${hit.blocking.externalFqName}` at ${hit.blocking.pos}"
             }
         }
 
@@ -287,12 +313,13 @@ object BlockingInAsync : Rule {
         }
 
         evidence += "no `withContext(Dispatchers.IO)`, `runInterruptible` or `flowOn` around these calls"
-        val advice = fixAdvice(blockingNames.first())
+        val direct = hits.all { it.chain.isEmpty() }
+        val advice = fixAdvice(hits.first().blocking.externalFqName)
         return Finding(
             rule = meta,
-            key = key,
-            message = message,
-            pos = pos,
+            key = header.key,
+            message = header.message,
+            pos = header.pos,
             evidence = evidence,
             fix = if (direct) {
                 advice

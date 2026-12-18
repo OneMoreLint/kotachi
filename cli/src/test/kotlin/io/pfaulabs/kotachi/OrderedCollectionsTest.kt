@@ -23,17 +23,21 @@ class OrderedCollectionsTest {
     @Test
     fun `sources use only ordered collections`() {
         val root = Path.of(System.getProperty("kotachi.repoRoot"))
-        val sources = listOf("semantic/src/main", "cli/src/main").flatMap { dir ->
+        val roots = listOf("semantic/src/main", "cli/src/main", "gradle-plugin/src/main", "detekt-rules/src/main")
+        val sources = roots.flatMap { dir ->
             Files.walk(root.resolve(dir)).use { paths ->
                 paths.filter { it.extension == "kt" || it.extension == "gradle" }.sorted().toList()
             }
         }
         assertTrue(sources.isNotEmpty(), "no sources found under $root")
         val offenders = sources.flatMap { file ->
-            file.readLines().withIndex().filter { (_, line) ->
-                !line.trimStart().startsWith("import ") &&
-                    !line.contains("determinism: lookup only") &&
-                    forbidden.any { it.containsMatchIn(line) }
+            val lines = file.readLines()
+            lines.withIndex().filter { (index, line) ->
+                val prev = lines.getOrNull(index - 1)?.trimStart().orEmpty()
+                val markedHere = line.contains("determinism: lookup only")
+                val markedAbove = prev.startsWith("//") && prev.contains("determinism: lookup only")
+                val allowed = line.trimStart().startsWith("import ") || markedHere || markedAbove
+                !allowed && forbidden.any { it.containsMatchIn(line) }
             }.map { (index, line) -> "${root.relativize(file)}:${index + 1}: ${line.trim()}" }
         }
         assertTrue(

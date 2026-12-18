@@ -2,83 +2,14 @@ package io.pfaulabs.kotachi.rules
 
 import io.pfaulabs.kotachi.semantic.Decl
 import io.pfaulabs.kotachi.semantic.DeclKind
-import java.util.TreeSet
-
-fun Program.hasReflectiveSerializer(unitId: String): Boolean = reflectiveUnitCache.getOrPut(unitId) {
-    val unit = units[unitId] ?: return@getOrPut false
-    models.hasReflectiveSerializer(unit.externalArtifacts, unit.libraries)
-}
-
-fun Program.hasDiContainer(unitId: String): Boolean = diUnitCache.getOrPut(unitId) {
-    val unit = units[unitId] ?: return@getOrPut false
-    models.hasDiContainer(unit.externalArtifacts, unit.libraries)
-}
-
-fun Program.hasRuntimeProjectAnnotation(decl: Decl): Boolean =
-    runtimeProjectAnnotations.isNotEmpty() && decl.annotationUses.any { it.fqName in runtimeProjectAnnotations }
-
-/** True when [decl] carries a framework annotation from [LibraryModels] or a runtime-inspected project one. */
-fun Program.hasFrameworkAnnotation(decl: Decl): Boolean =
-    hasKnownModelAnnotation(decl) || hasRuntimeProjectAnnotation(decl)
-
-/**
- * True when [decl], its enclosing type, or any supertype in its hierarchy carries an annotation
- * listed in `[reflection] proxy_type_annotations` (including meta-annotations).
- */
-fun Program.hasProxyTypeAnnotation(decl: Decl): Boolean {
-    val proxyAnnos = models.reflection().proxyTypeAnnotations()
-    if (proxyAnnos.isEmpty()) {
-        return false
-    }
-
-    if (hasMatchingAnnotation(decl, proxyAnnos)) {
-        return true
-    }
-
-    val owners = if (decl.kind in TYPE_KINDS) listOf(decl) else ancestors(decl).filter { it.kind in TYPE_KINDS }
-    return owners.any { owner ->
-        hasMatchingAnnotation(owner, proxyAnnos) ||
-            supertypeFqNames(owner).any { supFq ->
-                declsByFqName[supFq].orEmpty().any { hasMatchingAnnotation(it, proxyAnnos) }
-            }
-    }
-}
-
-/** Transitive supertype FQCNs of [decl], covering both project and external (`ext|`) supertypes. */
-fun Program.supertypeFqNames(decl: Decl): Set<String> = supertypeFqCache.getOrPut(decl.key) {
-    val visited = TreeSet<String>()
-    val seenKeys = TreeSet<String>()
-    val queue = ArrayDeque<Decl>()
-    seenKeys += decl.key
-    queue.addLast(decl)
-    while (queue.isNotEmpty()) {
-        val current = queue.removeFirst()
-        for (raw in current.supertypes) {
-            val stripped = raw.substringBefore('<')
-            if (stripped.startsWith("ext|")) {
-                visited += stripped.removePrefix("ext|")
-            } else {
-                val target = decls[stripped]
-                if (target != null) {
-                    visited += target.fqName
-                    if (seenKeys.add(target.key)) {
-                        queue.addLast(target)
-                    }
-                }
-            }
-        }
-    }
-
-    visited
-}
 
 /** True when compiled sibling JVM bytecode references [decl] (type, method, or property). */
-fun Program.isBytecodeReferenced(decl: Decl): Boolean {
+internal fun Program.isBytecodeReferenced(decl: Decl): Boolean {
     if (!scannedOtherBytecode) {
         return false
     }
 
-    if (decl.kind in TYPE_KINDS) {
+    if (decl.isType) {
         return decl.fqName in bytecodeTypes
     }
 
@@ -112,9 +43,9 @@ private fun Program.isBytecodePropertyAccessed(decl: Decl, includeSetter: Boolea
     }
 
 private fun Program.jvmOwnerFqNames(decl: Decl): List<String> {
-    val parent = decl.parent?.let { decls[it] } ?: return listOf(fileFacadeName(decl))
+    val parent = parentOf(decl) ?: return listOf(fileFacadeName(decl))
     if (parent.kind == DeclKind.COMPANION) {
-        return listOfNotNull(parent.fqName, parent.parent?.let { decls[it]?.fqName })
+        return listOfNotNull(parent.fqName, parentOf(parent)?.fqName)
     }
 
     return listOf(parent.fqName)

@@ -60,17 +60,50 @@ val pluginInfo = tasks.register("pluginInfo") {
 
 sourceSets.main {
     resources.srcDir(pluginInfo)
-    // The types shared with the analyzer, compiled into the plugin's jar: the Plugin Portal serves the
-    // plugin alone, so it can depend on nothing this repository does not publish elsewhere.
-    java.srcDir(isolated.rootProject.projectDirectory.dir("engine-api/src/main/java"))
+}
+
+// The types shared with the analyzer, bundled into the plugin's jar: the Plugin Portal serves the
+// plugin alone, so it can depend on nothing this repository does not publish elsewhere.
+val engineApi = configurations.dependencyScope("engineApi")
+val engineApiJar = configurations.resolvable("engineApiJar") {
+    extendsFrom(engineApi.get())
+    attributes.attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.JAVA_RUNTIME))
+    attributes.attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category.LIBRARY))
+    attributes.attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements.JAR))
+}
+val engineApiSources = configurations.resolvable("engineApiSources") {
+    extendsFrom(engineApi.get())
+    attributes.attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category.DOCUMENTATION))
+    attributes.attribute(DocsType.DOCS_TYPE_ATTRIBUTE, objects.named(DocsType.SOURCES))
 }
 
 // The init script the CLI passes with --init-script; the plugin applies the same file.
+val kotachiInitScript = configurations.dependencyScope("kotachiInitScript")
+val kotachiInitScriptPath = configurations.resolvable("kotachiInitScriptPath") {
+    extendsFrom(kotachiInitScript.get())
+    attributes.attribute(Category.CATEGORY_ATTRIBUTE, objects.named("kotachi-model-init-script"))
+}
+
 tasks.processResources {
-    val initScript = "cli/src/main/resources/io/pfaulabs/kotachi/kotachi-model.init.gradle"
-    from(isolated.rootProject.projectDirectory.file(initScript)) {
+    from(kotachiInitScriptPath) {
         into("io/pfaulabs/kotachi/gradle")
     }
+}
+
+tasks.jar {
+    from(zipTree(engineApiJar.flatMap { it.elements }.map { it.single().asFile })) {
+        exclude("META-INF/**")
+    }
+}
+
+tasks.withType<Jar>().matching { it.name == "sourcesJar" }.configureEach {
+    from(zipTree(engineApiSources.flatMap { it.elements }.map { it.single().asFile })) {
+        exclude("META-INF/**")
+    }
+}
+
+tasks.pluginUnderTestMetadata {
+    pluginClasspath.from(engineApiJar)
 }
 
 tasks.named("publishPlugins") {
@@ -95,7 +128,11 @@ val kotachiInstallationPath = configurations.resolvable("kotachiInstallationPath
 
 dependencies {
     compileOnly(kotlin("stdlib"))
+    compileOnly(projects.engineApi)
     testImplementation(kotlin("stdlib"))
+    testImplementation(projects.engineApi)
+    "engineApi"(projects.engineApi)
+    "kotachiInitScript"(projects.cli)
     "kotachiInstallation"(projects.cli)
 }
 
@@ -103,9 +140,13 @@ dependencies {
 tasks.test {
     val home = files(kotachiInstallationPath)
     val repoRoot = isolated.rootProject.projectDirectory
-    // Gradle 8 runs on Java 24 at most, whatever JDK runs this build.
-    val gradle8Java = javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) }
-        .map { it.metadata.installationPath.asFile.absolutePath }
+    // Gradle 8 runs on Java 24 at most; fall back to a Java 21 toolchain only on newer JDKs.
+    val gradle8Java: Provider<String> = if (JavaVersion.current() > JavaVersion.VERSION_24) {
+        javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) }
+            .map { it.metadata.installationPath.asFile.absolutePath }
+    } else {
+        providers.systemProperty("java.home")
+    }
     inputs.files(home)
     inputs.dir(repoRoot.dir("tests/fixtures/unwired-code/reported"))
     jvmArgumentProviders.add {

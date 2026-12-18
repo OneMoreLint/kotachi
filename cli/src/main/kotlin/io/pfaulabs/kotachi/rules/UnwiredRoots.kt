@@ -3,9 +3,18 @@ package io.pfaulabs.kotachi.rules
 import io.pfaulabs.deslop.jvm.model.FqMatcher
 import io.pfaulabs.kotachi.semantic.Decl
 import io.pfaulabs.kotachi.semantic.DeclKind
-import io.pfaulabs.kotachi.semantic.RefKind
 import java.util.TreeMap
 import java.util.TreeSet
+
+/** `@Suppress` ids that mean "this is unused on purpose". */
+internal val DEAD_CODE_SUPPRESSIONS: Set<String> = setOf(
+    "unused",
+    "UNUSED",
+    "UnusedPrivateMember",
+    "UnusedPrivateProperty",
+    "UnusedPrivateClass",
+    "UnusedPrivateFunction",
+)
 
 /**
  * Scope annotations that only bind a lifecycle in naming DI containers (Dagger, Guice), where
@@ -17,34 +26,31 @@ private val DI_SCOPE_ANNOTATIONS = setOf(
     "com.google.inject.Singleton",
 )
 
-internal val TYPE_KINDS = setOf(
-    DeclKind.CLASS,
-    DeclKind.INTERFACE,
-    DeclKind.OBJECT,
-    DeclKind.ENUM_CLASS,
-    DeclKind.ANNOTATION_CLASS,
-)
+internal sealed interface RootClassification {
+    data class Root(val label: String, val keepsOverrides: Boolean = true) : RootClassification
 
-private const val FRAMEWORK = "framework annotation"
-internal const val INSTANTIATED = "framework-instantiated type"
-private const val DEFERRED_FRAMEWORK = "__deferred__"
+    data object Deferred : RootClassification
+}
+
+private val FRAMEWORK = RootClassification.Root("framework annotation")
+private val INSTANTIATED = RootClassification.Root("framework-instantiated type", keepsOverrides = false)
 
 /** Why each root of `unwired-code` is a root, also what the evidence line cites, and what comes alive along. */
 internal class Roots(val program: Program) {
-    val reasons: TreeMap<String, String> = TreeMap()
+    val reasons: Map<String, RootClassification.Root>
 
     /**
      * Properties whose initializer registers them with their class through an inherited member
      * on the implicit `this`, as table DSLs do (`val byName = index(...)`, `val id = integer("id")`):
      * declaring them is the use.
      */
-    val selfRegistering = TreeSet<String>()
+    val selfRegistering: Set<String>
 
     /**
      * Members a framework calls or injects on an instance (`@EventHandler`, `@Inject`, `@PostConstruct`)
      * of a class it does not create: they come alive with their class, once something creates or registers it.
      */
-    val deferred = TreeSet<String>()
+    val deferred: Set<String>
 
     /**
      * Classes without supertypes: code can only use them by naming them, so generated code that names
@@ -59,7 +65,7 @@ internal class Roots(val program: Program) {
      * `Database_Impl` or MapStruct `MapperImpl`): they come alive only once their supertype does,
      * rather than keeping dead project types alive on their own.
      */
-    val generatedSubtypes = TreeMap<String, MutableList<String>>()
+    val generatedSubtypes: Map<String, List<String>>
 
     /**
      * Constructor properties no runtime reads without a reference: those of plain final classes that no
@@ -72,33 +78,42 @@ internal class Roots(val program: Program) {
     }
 
     init {
+        val reasonMap = TreeMap<String, RootClassification.Root>()
+        val selfRegSet = TreeSet<String>()
+        val deferredSet = TreeSet<String>()
+        val genSubtypesMap = TreeMap<String, ArrayList<String>>()
         for (decl in program.decls.values) {
-            val reason = reason(decl)
-            if (reason == DEFERRED_FRAMEWORK) {
-                deferred += decl.key
-            } else if (reason != null) {
-                reasons[decl.key] = reason
+            when (val classification = classify(decl)) {
+                is RootClassification.Deferred -> deferredSet += decl.key
+                is RootClassification.Root -> reasonMap[decl.key] = classification
+                null -> Unit
             }
 
             if ("registers-itself" in decl.flags) {
-                selfRegistering += decl.key
+                selfRegSet += decl.key
             }
 
-            if (program.isGenerated(decl) && decl.kind in TYPE_KINDS) {
+            if (program.isGenerated(decl) && decl.isType) {
                 for (raw in decl.supertypes) {
-                    val superKey = raw.substringBefore('<')
+                    val superKey = raw.rawTypeFqName()
                     if (superKey in program.decls) {
-                        generatedSubtypes.getOrPut(superKey) { ArrayList() } += decl.key
+                        genSubtypesMap.getOrPut(superKey) { ArrayList() } += decl.key
                     }
                 }
             }
         }
 
+        reasons = reasonMap
+        selfRegistering = selfRegSet
+        deferred = deferredSet
+        generatedSubtypes = genSubtypesMap
         plainCtorProperties = program.decls.values.filter { isPlainCtorProperty(it) }.mapTo(TreeSet()) { it.key }
     }
 
+    fun keepsOverrides(key: String): Boolean = reasons[key]?.keepsOverrides == true
+
     fun suppressed(decl: Decl): Boolean = decl.suppressedBy.any { id ->
-        program.suppressions[id]?.ids?.any { it in UnwiredCode.DEAD_CODE_SUPPRESSIONS } == true
+        program.suppressions[id]?.ids?.any { it in DEAD_CODE_SUPPRESSIONS } == true
     }
 
     /** [key] is a class in [nameOnly] or one of its members. */
@@ -109,50 +124,51 @@ internal class Roots(val program: Program) {
                 return true
             }
 
-            current = current.parent?.let { program.decls[it] }
+            current = program.parentOf(current)
         }
 
         return false
     }
 
-    private fun reason(decl: Decl): String? {
+    private fun classify(decl: Decl): RootClassification? {
         if (program.isTest(decl)) {
             return null
         }
 
-        return entryReason(decl)
-            ?: frameworkReason(decl)
-            ?: namedReason(program, decl)
-            ?: platformReason(decl)
+        return entryRoot(decl)
+            ?: frameworkClassification(decl)
+            ?: namedRoot(program, decl)
+            ?: platformRoot(decl)
     }
 
-    private fun entryReason(decl: Decl): String? = when {
-        "main" in decl.flags -> "main function"
-        isApplicationMain(mainClassesByUnit, decl) -> "application main class"
-        program.isEffectivelyPublic(decl) -> apiReason(program, decl)
+    private fun entryRoot(decl: Decl): RootClassification.Root? = when {
+        "main" in decl.flags -> RootClassification.Root("main function")
+        isApplicationMain(mainClassesByUnit, decl) -> RootClassification.Root("application main class")
+        program.isEffectivelyPublic(decl) -> apiRoot(program, decl)
         else -> null
     }
 
-    private fun frameworkReason(decl: Decl): String? = when {
-        decl.kind in TYPE_KINDS && hasTypeEntryRoot(decl) -> FRAMEWORK
+    private fun frameworkClassification(decl: Decl): RootClassification? = when {
+        decl.isType && hasTypeEntryRoot(decl) -> FRAMEWORK
 
-        decl.kind in TYPE_KINDS && matchesRootMatcher(
+        decl.isType && matchesRootMatcher(
             program,
             decl,
             nameOnly,
             program.models.roots().instantiatedAnnotations(),
         ) -> INSTANTIATED
 
-        decl.kind !in TYPE_KINDS && hasMemberEntryRoot(decl) -> FRAMEWORK
+        !decl.isType && hasMemberEntryRoot(decl) -> FRAMEWORK
 
-        decl.kind !in TYPE_KINDS && hasBindingOrLifecycle(program, decl) ->
-            if (decl.parent != null && program.decls[decl.parent]?.kind in TYPE_KINDS) {
-                DEFERRED_FRAMEWORK
+        !decl.isType && hasBindingOrLifecycle(program, decl) ->
+            if (program.parentOf(decl)?.isType == true) {
+                RootClassification.Deferred
             } else {
                 FRAMEWORK
             }
 
-        decl.kind == DeclKind.PROPERTY && inEntryAnnotatedClass(decl) -> "property of a framework-annotated class"
+        decl.kind == DeclKind.PROPERTY && inEntryAnnotatedClass(decl) ->
+            RootClassification.Root("property of a framework-annotated class")
 
         else -> null
     }
@@ -176,8 +192,8 @@ internal class Roots(val program: Program) {
     }
 
     private fun isPlainCtorProperty(decl: Decl): Boolean {
-        val owner = decl.parent?.let { program.decls[it] }
-        if (owner == null || "ctor-property" !in decl.flags || "override" in decl.flags) {
+        val owner = program.parentOf(decl)
+        if (owner == null || !decl.isCtorProperty || decl.isOverride) {
             return false
         }
 
@@ -198,27 +214,29 @@ internal class Roots(val program: Program) {
     }
 }
 
-private fun namedReason(program: Program, decl: Decl): String? = when {
-    program.isBytecodeReferenced(decl) -> "named in compiled sibling bytecode"
+private fun namedRoot(program: Program, decl: Decl): RootClassification.Root? = when {
+    program.isBytecodeReferenced(decl) -> RootClassification.Root("named in compiled sibling bytecode")
 
     // An override is called through its supertype, and lives with its class.
-    decl.visibility != "private" && "override" !in decl.flags && decl.name in program.javaIdentifiers ->
-        "named in Java sources or another build variant"
+    !decl.isPrivate && !decl.isOverride && decl.name in program.javaIdentifiers ->
+        RootClassification.Root("named in Java sources or another build variant")
 
-    namedInText(program, decl) -> "named in a resource or string"
+    namedInText(program, decl) -> RootClassification.Root("named in a resource or string")
 
     else -> null
 }
 
-private fun apiReason(program: Program, decl: Decl): String? = when {
-    program.units[decl.unit]?.isLibrary == true -> "public API of a published module"
-    decl.unit in program.usedByExcluded -> "public API used by excluded modules"
+private fun apiRoot(program: Program, decl: Decl): RootClassification.Root? = when {
+    program.units[decl.unit]?.isLibrary == true -> RootClassification.Root("public API of a published module")
+    decl.unit in program.usedByExcluded -> RootClassification.Root("public API used by excluded modules")
     else -> null
 }
 
-private fun hasBindingOrLifecycle(program: Program, decl: Decl): Boolean =
-    program.hasMatchingAnnotation(decl, program.models.roots().bindingAnnotations()) ||
-        program.hasMatchingAnnotation(decl, program.models.annotations().lifecycleAnnotations())
+private fun hasBindingOrLifecycle(program: Program, decl: Decl): Boolean = program.hasAnyAnnotation(
+    decl,
+    program.models.roots().bindingAnnotations(),
+    program.models.annotations().lifecycleAnnotations(),
+)
 
 private fun matchesRootMatcher(program: Program, decl: Decl, nameOnly: Set<String>, matcher: FqMatcher): Boolean {
     if (matcher.isEmpty() || decl.annotationUses.isEmpty()) {
@@ -229,16 +247,18 @@ private fun matchesRootMatcher(program: Program, decl: Decl, nameOnly: Set<Strin
     val serializers = program.models.reflection().serializerTypeAnnotations()
     for (annotation in decl.annotationUses) {
         if (daggerOrGuice && decl.kind != DeclKind.FUN &&
-            program.annotationMatchesAny(annotation, DI_SCOPE_ANNOTATIONS)
+            program.annotationMatches(annotation) { it in DI_SCOPE_ANNOTATIONS }
         ) {
             continue
         }
 
-        if (decl.key in nameOnly && !serializers.isEmpty() && program.annotationMatchesAny(annotation, serializers)) {
+        if (decl.key in nameOnly && !serializers.isEmpty() &&
+            program.annotationMatches(annotation, serializers::matches)
+        ) {
             continue
         }
 
-        if (program.annotationMatchesAny(annotation, matcher)) {
+        if (program.annotationMatches(annotation, matcher::matches)) {
             return true
         }
     }
@@ -260,14 +280,15 @@ private fun hasAnyFrameworkMarker(program: Program, decl: Decl): Boolean {
     val reflection = program.models.reflection()
     val bp = program.models.boilerplate()
     val cfg = program.models.config()
-    return program.hasMatchingAnnotation(decl, roots.entryAnnotations()) ||
-        program.hasMatchingAnnotation(decl, roots.instantiatedAnnotations()) ||
-        program.hasMatchingAnnotation(decl, roots.bindingAnnotations()) ||
-        program.hasMatchingAnnotation(decl, reflection.serializerTypeAnnotations()) ||
-        program.hasMatchingAnnotation(decl, bp.entityAnnotations()) ||
-        program.hasMatchingAnnotation(decl, cfg.annotations()) ||
-        program.hasMatchingAnnotation(decl, cfg.fieldAnnotations()) ||
-        program.hasRuntimeProjectAnnotation(decl)
+    return program.hasRuntimeProjectAnnotation(decl) ||
+        program.hasAnyAnnotation(
+            decl,
+            roots.entryAnnotations(),
+            roots.instantiatedAnnotations(),
+            roots.bindingAnnotations(),
+            reflection.serializerTypeAnnotations(),
+        ) ||
+        program.hasAnyAnnotation(decl, bp.entityAnnotations(), cfg.annotations(), cfg.fieldAnnotations())
 }
 
 private fun isApplicationMain(mainClassesByUnit: Map<String, Set<String>>, decl: Decl): Boolean {
@@ -276,7 +297,7 @@ private fun isApplicationMain(mainClassesByUnit: Map<String, Set<String>>, decl:
         return false
     }
 
-    if (decl.kind in TYPE_KINDS) {
+    if (decl.isType) {
         return decl.fqName in mainClasses
     }
 
@@ -284,12 +305,13 @@ private fun isApplicationMain(mainClassesByUnit: Map<String, Set<String>>, decl:
         fileFacadeName(decl) in mainClasses
 }
 
-private fun platformReason(decl: Decl): String? = when {
+private fun platformRoot(decl: Decl): RootClassification.Root? = when {
     // An `expect` shares its key with its `actual`, so the uses of either count, except for an `actual typealias`,
     // whose `expect class` has a key of another kind.
-    "external" in decl.flags || ("actual" in decl.flags && decl.kind == DeclKind.TYPEALIAS) -> "platform declaration"
+    "external" in decl.flags || ("actual" in decl.flags && decl.kind == DeclKind.TYPEALIAS) ->
+        RootClassification.Root("platform declaration")
 
-    "operator" in decl.flags && decl.parent == null -> "top-level operator"
+    "operator" in decl.flags && decl.parent == null -> RootClassification.Root("top-level operator")
 
     else -> null
 }
@@ -299,7 +321,7 @@ private fun namedInText(program: Program, decl: Decl): Boolean {
         return true
     }
 
-    if (decl.parent == null && decl.kind !in TYPE_KINDS) {
+    if (decl.parent == null && !decl.isType) {
         val jvmName = "${fileFacadeName(decl)}.${decl.name}"
         if (jvmName in program.resourceNames) {
             return true
@@ -307,15 +329,4 @@ private fun namedInText(program: Program, decl: Decl): Boolean {
     }
 
     return false
-}
-
-internal fun Program.handedToCallAsType(decl: Decl): Boolean = incoming[decl.key].orEmpty().any {
-    it.kind == RefKind.CALLABLE_REF || (it.kind != RefKind.CALL && it.argOf != null)
-}
-
-internal fun fileFacadeName(decl: Decl): String {
-    val pkg = decl.fqName.removeSuffix(decl.name).removeSuffix(".")
-    val facade =
-        decl.pos.file.substringAfterLast('/').removeSuffix(".kt").replaceFirstChar { it.uppercase() } + "Kt"
-    return listOf(pkg, facade).filter { it.isNotEmpty() }.joinToString(".")
 }
