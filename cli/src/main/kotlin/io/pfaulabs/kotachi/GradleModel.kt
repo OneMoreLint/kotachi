@@ -4,13 +4,16 @@ import io.pfaulabs.kotachi.semantic.ProjectModel
 import io.pfaulabs.kotachi.semantic.UnitModel
 import io.pfaulabs.kotachi.semantic.kotachiCacheRoot
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.io.IOException
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
+import java.util.HexFormat
 import java.util.SortedSet
 import java.util.TreeSet
 import kotlin.io.path.exists
@@ -19,9 +22,6 @@ import kotlin.io.path.isExecutable
 import kotlin.io.path.isRegularFile
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.readText
-
-/** A failure that ends the run with exit code 2 and [message] on stderr. */
-class ToolError(message: String, cause: Throwable? = null) : Exception(message, cause)
 
 @Serializable
 private data class RawProject(
@@ -88,7 +88,7 @@ private data class RawUnit(
 @Serializable
 private data class RawVariant(val project: String, val variant: String)
 
-data class LoadedModel(
+internal data class LoadedModel(
     val model: ProjectModel,
     /** Modules left out by `--exclude`. */
     val excluded: List<String>,
@@ -114,7 +114,7 @@ private val json = Json { ignoreUnknownKeys = false }
  * Gradle itself keeps its usual `.gradle/` and runs the build's source generators into
  * `build/`, as any `./gradlew` command would.
  */
-class GradleModelLoader(private val buildRoot: Path, private val progress: Progress) {
+internal class GradleModelLoader(private val buildRoot: Path, private val progress: Progress) {
     /** Loads the model; with [written], the one the Gradle plugin's `kotachiModel` tasks already wrote. */
     fun load(exclude: List<String>, written: Path? = null): LoadedModel {
         if (written != null) {
@@ -155,11 +155,58 @@ class GradleModelLoader(private val buildRoot: Path, private val progress: Progr
             )
         }
 
-        val projects = files.map { json.decodeFromString<RawProject>(it.readText()) }
+        val projects = files.map { file ->
+            try {
+                json.decodeFromString<RawProject>(file.readText())
+            } catch (e: IOException) {
+                throw ToolError("cannot read build model $file: ${e.message}", e)
+            } catch (e: SerializationException) {
+                throw ToolError("invalid build model $file: ${e.message}", e)
+            }
+        }
         return toModel(projects, exclude)
     }
 
     private fun toModel(projects: List<RawProject>, exclude: List<String>): LoadedModel {
+        val sorted = projects.sortedBy { it.projectPath }
+        val included = validateProjects(sorted, exclude)
+        val root = buildRoot.toRealPath()
+        val unitIds = included.flatMap { p -> p.units.map { unitId(p.projectPath, it.sourceSet) } }.toSortedSet()
+        val links = ProjectLinks(sorted, included.map { it.projectPath }.toSet())
+        val units = included.flatMap { project ->
+            project.units.sortedBy { it.sourceSet }.map { raw -> toUnitModel(root, project, raw, unitIds, links) }
+        }
+
+        val javaOnly = included.flatMap { p ->
+            p.units.filter { it.javaOnly }.map { unitId(p.projectPath, it.sourceSet) }
+        }.toSet()
+        if (units.all { it.id in javaOnly }) {
+            throw ToolError(
+                "no Kotlin/JVM module found in ${buildRoot.toAbsolutePath()}; " +
+                    "apply the org.jetbrains.kotlin.jvm plugin, or point kotachi at the build root",
+            )
+        }
+
+        val testSupport = testSupportUnits(units) - javaOnly
+        val marked = units.map { if (it.id in testSupport) it.copy(isTest = true) else it }
+        val kotlinVersion = included.mapNotNull { it.kotlinVersion }.toSortedSet().lastOrNull()
+        val excludedPaths = sorted.map { it.projectPath }.filter { p -> exclude.any { matchesModule(p, it) } }
+        val usedByExcluded = dependencyClosure(
+            sorted.filter { it.projectPath in excludedPaths }.flatMap { p -> p.units.flatMap { it.dependencies } },
+            units,
+        )
+
+        val jdkHome = included.filter { it.jdkHome != null }.maxByOrNull { it.jdkVersion ?: 0 }?.jdkHome
+        return LoadedModel(
+            ProjectModel(root.toString(), kotlinVersion, marked),
+            excludedPaths,
+            usedByExcluded.toList(),
+            testSupport.toList(),
+            jdkHome,
+        )
+    }
+
+    private fun validateProjects(projects: List<RawProject>, exclude: List<String>): List<RawProject> {
         for (project in projects) {
             if (project.formatVersion != MODEL_FORMAT_VERSION || project.kotachiVersion != Version.current) {
                 throw ToolError(
@@ -188,83 +235,57 @@ class GradleModelLoader(private val buildRoot: Path, private val progress: Progr
             )
         }
 
-        val root = buildRoot.toRealPath()
-        val units = ArrayList<UnitModel>()
-        val unitIds = included.flatMap { p -> p.units.map { unitId(p.projectPath, it.sourceSet) } }.toSortedSet()
-        val links = ProjectLinks(projects, included.map { it.projectPath }.toSet())
-        for (project in included.sortedBy { it.projectPath }) {
-            val buildDir = Path.of(project.buildDir)
-            for (raw in project.units.sortedBy { it.sourceSet }) {
-                val kotlinDirs = (raw.kotlinDirs + raw.extraKotlinDirs).map { Path.of(it) }
-                val (generated, handWritten) = kotlinDirs.partition { it.startsWith(buildDir) }
-                val kotlinRoots = handWritten.map { rel(root, it) }.sorted()
-                val kotlinRootSet = kotlinRoots.toSet()
-                val generatedRoots = generated.map { rel(root, it) }.sorted()
-                units += UnitModel(
-                    id = unitId(project.projectPath, raw.sourceSet),
-                    projectPath = project.projectPath,
-                    sourceSet = raw.sourceSet,
-                    isTest = raw.sourceSet.contains("test", ignoreCase = true),
-                    isLibrary = raw.isLibrary,
-                    kotlinRoots = kotlinRoots,
-                    javaRoots = raw.javaDirs.map {
-                        rel(root, Path.of(it))
-                    }.filter { it !in kotlinRootSet }.sorted(),
-                    resourceRoots = raw.resourceDirs.map { rel(root, Path.of(it)) }.sorted(),
-                    generatedRoots = generatedRoots,
-                    classpath = links.classpath(project.projectPath, raw),
-                    dependencies = raw.dependencies.filter { it in unitIds }.sorted(),
-                    friends = (raw.friends + links.friends(project.projectPath, raw)).filter {
-                        it in unitIds && it != unitId(project.projectPath, raw.sourceSet)
-                    }.toSortedSet().toList(),
-                    languageVersion = raw.languageVersion,
-                    apiVersion = raw.apiVersion,
-                    jvmTarget = raw.jvmTarget,
-                    optIns = raw.optIns.sorted(),
-                    compilerPlugins = raw.compilerPlugins.sorted(),
-                    compilerPluginOptions = raw.compilerPluginOptions,
-                    freeCompilerArgs = raw.freeCompilerArgs,
-                    mainClasses = raw.mainClasses.sorted(),
-                    referencedNames = raw.referencedNames.sorted(),
-                    inactiveRoots = raw.inactiveDirs.map { rel(root, Path.of(it)) }.sorted(),
-                    commonRoots = raw.commonDirs.map { level ->
-                        level.map { rel(root, Path.of(it)) }
-                            .filter { it in kotlinRootSet || it in generatedRoots }
-                            .sorted()
-                    }.filter { it.isNotEmpty() },
-                    externalArtifacts = raw.externalArtifacts.sorted(),
-                    otherSourceDirs = raw.otherSourceDirs.map { rel(root, Path.of(it)) }.sorted(),
-                    otherClassesDirs = raw.otherClassesDirs.map { rel(root, Path.of(it)) }.sorted(),
-                )
-            }
-        }
+        return included
+    }
 
-        val javaOnly = included.flatMap { p ->
-            p.units.filter { it.javaOnly }.map { unitId(p.projectPath, it.sourceSet) }
-        }.toSet()
-        if (units.all { it.id in javaOnly }) {
-            throw ToolError(
-                "no Kotlin/JVM module found in ${buildRoot.toAbsolutePath()}; " +
-                    "apply the org.jetbrains.kotlin.jvm plugin, or point kotachi at the build root",
-            )
-        }
-
-        val testSupport = testSupportUnits(units) - javaOnly
-        val marked = units.map { if (it.id in testSupport) it.copy(isTest = true) else it }
-        val kotlinVersion = included.mapNotNull { it.kotlinVersion }.toSortedSet().lastOrNull()
-        val excludedPaths = projects.map { it.projectPath }.filter { p -> exclude.any { matchesModule(p, it) } }
-        val usedByExcluded = dependencyClosure(
-            projects.filter { it.projectPath in excludedPaths }.flatMap { p -> p.units.flatMap { it.dependencies } },
-            units,
-        )
-
-        val jdkHome = included.filter { it.jdkHome != null }.maxByOrNull { it.jdkVersion ?: 0 }?.jdkHome
-        return LoadedModel(
-            ProjectModel(root.toString(), kotlinVersion, marked),
-            excludedPaths,
-            usedByExcluded.toList(),
-            testSupport.toList(),
-            jdkHome,
+    private fun toUnitModel(
+        root: Path,
+        project: RawProject,
+        raw: RawUnit,
+        unitIds: Set<String>,
+        links: ProjectLinks,
+    ): UnitModel {
+        val buildDir = Path.of(project.buildDir)
+        val kotlinDirs = (raw.kotlinDirs + raw.extraKotlinDirs).map { Path.of(it) }
+        val (generated, handWritten) = kotlinDirs.partition { it.startsWith(buildDir) }
+        val kotlinRoots = handWritten.map { rel(root, it) }.sorted()
+        val kotlinRootSet = kotlinRoots.toSet()
+        val generatedRoots = generated.map { rel(root, it) }.sorted()
+        val generatedRootSet = generatedRoots.toSet()
+        val id = unitId(project.projectPath, raw.sourceSet)
+        val friends = (raw.friends + links.friends(project.projectPath, raw))
+            .filter { it in unitIds && it != id }
+            .toSortedSet()
+            .toList()
+        return UnitModel(
+            id = id,
+            projectPath = project.projectPath,
+            sourceSet = raw.sourceSet,
+            isTest = raw.sourceSet.contains("test", ignoreCase = true),
+            isLibrary = raw.isLibrary,
+            kotlinRoots = kotlinRoots,
+            javaRoots = relPaths(root, raw.javaDirs).filter { it !in kotlinRootSet },
+            resourceRoots = relPaths(root, raw.resourceDirs),
+            generatedRoots = generatedRoots,
+            classpath = links.classpath(project.projectPath, raw),
+            dependencies = raw.dependencies.filter { it in unitIds }.sorted(),
+            friends = friends,
+            languageVersion = raw.languageVersion,
+            apiVersion = raw.apiVersion,
+            jvmTarget = raw.jvmTarget,
+            optIns = raw.optIns.sorted(),
+            compilerPlugins = raw.compilerPlugins.sorted(),
+            compilerPluginOptions = raw.compilerPluginOptions,
+            freeCompilerArgs = raw.freeCompilerArgs,
+            mainClasses = raw.mainClasses.sorted(),
+            referencedNames = raw.referencedNames.sorted(),
+            inactiveRoots = relPaths(root, raw.inactiveDirs),
+            commonRoots = raw.commonDirs.map { level ->
+                relPaths(root, level).filter { it in kotlinRootSet || it in generatedRootSet }
+            }.filter { it.isNotEmpty() },
+            externalArtifacts = raw.externalArtifacts.sorted(),
+            otherSourceDirs = relPaths(root, raw.otherSourceDirs),
+            otherClassesDirs = relPaths(root, raw.otherClassesDirs),
         )
     }
 
@@ -294,7 +315,7 @@ class GradleModelLoader(private val buildRoot: Path, private val progress: Progr
         do {
             val before = support.size
             for (unit in units) {
-                if (unit.isTest || unit.isLibrary || unit.mainClasses.isNotEmpty() || unit.id in support) {
+                if (!isTestSupportCandidate(unit, support)) {
                     continue
                 }
 
@@ -311,6 +332,14 @@ class GradleModelLoader(private val buildRoot: Path, private val progress: Progr
         } while (support.size != before)
 
         return support
+    }
+
+    private fun isTestSupportCandidate(unit: UnitModel, support: Set<String>): Boolean {
+        if (unit.isTest || unit.isLibrary || unit.mainClasses.isNotEmpty()) {
+            return false
+        }
+
+        return unit.id !in support
     }
 
     private fun gradleCommand(): List<String> {
@@ -343,8 +372,15 @@ class GradleModelLoader(private val buildRoot: Path, private val progress: Progr
         fun matchesModule(projectPath: String, pattern: String): Boolean =
             projectPath == pattern || projectPath.startsWith("$pattern:")
 
+        private fun relPaths(root: Path, dirs: List<String>): List<String> =
+            dirs.map { rel(root, Path.of(it)) }.sorted()
+
         private fun rel(root: Path, path: Path): String {
-            val real = runCatching { path.toRealPath() }.getOrDefault(path.normalize())
+            val real = try {
+                path.toRealPath()
+            } catch (_: IOException) {
+                path.toAbsolutePath().normalize()
+            }
             val shown = if (real.startsWith(root)) root.relativize(real) else real
             return shown.invariantSeparatorsPathString
         }
@@ -385,8 +421,7 @@ class GradleModelLoader(private val buildRoot: Path, private val progress: Progr
  */
 private class ProjectLinks(projects: List<RawProject>, private val analyzed: Set<String>) {
     /** Project path -> its build directory with a trailing separator, in project path order. */
-    private val buildDirs =
-        projects.sortedBy { it.projectPath }.associate { it.projectPath to it.buildDir + File.separator }
+    private val buildDirs = projects.associate { it.projectPath to it.buildDir + File.separator }
     private val rJars = projects.mapNotNull { p -> p.rJar?.let { p.projectPath to it } }.toMap()
     private val artifacts = projects.associate { it.projectPath to it.artifacts }
 
@@ -419,31 +454,6 @@ private class ProjectLinks(projects: List<RawProject>, private val analyzed: Set
 
 private val FRIEND_CLASSES = Regex("""classes/(?:kotlin|java)/([^/]+)""")
 
-data class ProcessResult(val exitCode: Int, val stdout: String, val stderr: String)
-
-/**
- * Runs [command] with the user's environment minus kotachi's own `KOTACHI_*` settings: the
- * build sees the environment it would see without kotachi, and kotachi adds nothing to it.
- */
-fun runProcess(command: List<String>, dir: Path): ProcessResult {
-    val process = ProcessBuilder(command)
-        .directory(dir.toFile())
-        .redirectInput(
-            ProcessBuilder.Redirect.from(
-                File(if (System.getProperty("os.name").lowercase().contains("windows")) "NUL" else "/dev/null"),
-            ),
-        )
-        .apply { environment().keys.removeIf { it.startsWith("KOTACHI_") } }
-        .start()
-    var stdout = ""
-    val reader = Thread { stdout = process.inputStream.bufferedReader().readText() }
-    reader.start()
-    val stderr = process.errorStream.bufferedReader().readText()
-    reader.join()
-
-    return ProcessResult(process.waitFor(), stdout, stderr)
-}
-
 private fun installInitScript(cache: Path): Path {
     val bytes = GradleModelLoader::class.java.getResourceAsStream(INIT_SCRIPT_RESOURCE)?.use { it.readBytes() }
         ?: throw ToolError("the kotachi distribution is incomplete: the Gradle init script is missing")
@@ -472,7 +482,7 @@ private fun installInitScript(cache: Path): Path {
 private fun prepareModelDir(cache: Path, buildRoot: Path): Path {
     val digest = MessageDigest.getInstance("SHA-256")
         .digest(buildRoot.toRealPath().toString().toByteArray(Charsets.UTF_8))
-    val key = digest.joinToString("") { "%02x".format(it) }.take(MODEL_HASH_LENGTH)
+    val key = HexFormat.of().formatHex(digest).take(MODEL_HASH_LENGTH)
     val modelDir = cache.resolve("models").resolve(key)
     Files.createDirectories(modelDir)
     @Suppress("ForbiddenMethodCall") // deleting every stale model file; order does not matter

@@ -79,9 +79,9 @@ ktlint "semantic/src/**/*.kt" "cli/src/**/*.kt" "detekt-rules/src/**/*.kt" "grad
   errors, detekt, JUnit 5); the root `build.gradle.kts` only loads the plugins once. The build runs
   with the configuration cache on: task actions capture providers and files, never tasks or `project`.
 - detekt (`config/detekt/detekt.yml`) runs as `detektMain`/`detektTest` inside `check` and fails on
-  any finding. `config/detekt/baseline-*.xml` freezes complexity debt that predates detekt: never add
-  to it. Fix a new finding, or suppress it at the site with `@Suppress("Rule") // why`. Its version
-  in `libs.versions.toml` must analyze with the same Kotlin as ours: bump them together.
+  any finding with no baseline files. Fix a new finding, or suppress it at the site with
+  `@Suppress("Rule") // why`. Its version in `libs.versions.toml` must analyze with the same Kotlin as
+  ours: bump them together.
 - After changing `detekt-rules/`, run `./gradlew --stop`: a running Gradle daemon keeps the old
   rule classes and silently runs them.
 - detekt does not load compiler plugins, so call `decodeFromString<T>()` rather than a generated

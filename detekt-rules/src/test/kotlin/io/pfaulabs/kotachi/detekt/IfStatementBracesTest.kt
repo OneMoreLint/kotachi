@@ -82,4 +82,66 @@ class IfStatementBracesTest {
             """
         assertEquals(emptyList(), findings(code))
     }
+
+    @Test
+    fun `statement if at end of init, secondary constructor, and finally is reported`() {
+        val code = """
+
+            class Sample(val x: Int) {
+                init {
+                    if (x > 0) println("a") else println("b")
+                }
+
+                constructor() : this(0) {
+                    if (x > 0) println("c") else println("d")
+                }
+
+                fun work() {
+                    try {
+                        println()
+                    } finally {
+                        if (x > 0) println("e") else println("f")
+                    }
+                }
+            }
+
+            """
+        assertEquals(6, findings(code).size)
+    }
+
+    @Test
+    fun `nested statement if inside outer statement if and else if is reported`() {
+        val code = """
+
+            fun f(a: Boolean, b: Boolean, c: Boolean) {
+                if (a) {
+                    if (b) println("1") else println("2")
+                } else if (c) {
+                    if (b) println("3") else println("4")
+                } else {
+                    println("5")
+                }
+            }
+
+            """
+        assertEquals(4, findings(code).size)
+    }
+
+    @Test
+    fun `nested expression if inside outer expression if is accepted`() {
+        val code = """
+
+            fun f(a: Boolean, b: Boolean, c: Boolean): Int {
+                return if (a) {
+                    if (b) 1 else 2
+                } else if (c) {
+                    if (b) 3 else 4
+                } else {
+                    5
+                }
+            }
+
+            """
+        assertEquals(emptyList(), findings(code))
+    }
 }

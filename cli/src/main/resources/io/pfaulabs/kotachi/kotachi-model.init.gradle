@@ -113,7 +113,7 @@ def otherSourceDirsOf = { sourceSet ->
                 if (ext != null && ext.hasProperty('srcDirs')) {
                     ext.srcDirs.each { File d -> dirs << d.canonicalPath }
                 }
-            } catch (Throwable ignored) {
+            } catch (Exception ignored) {
             }
         }
     }
@@ -166,10 +166,10 @@ def resolveClasspath = { Map spec ->
         }
         def id = component.id
         if (isBuildProject(id) && id.projectPath != spec.projectPath) {
-            // A project kotachi does not read from source gives its classes through the variant selected.
-            component.variants.each { v -> projectVariants << [project: id.projectPath, variant: v.displayName] }
+            // A project kotachi does not read from source gives its classes through the variant selected;
             // `testFixtures(project(":x"))` selects the fixtures variant and, through it, the main one.
             component.variants.each { v ->
+                projectVariants << [project: id.projectPath, variant: v.displayName]
                 def fixtures = v.capabilities.any { c -> c.name.endsWith('-test-fixtures') }
                 dependencies << (id.projectPath + '/' + (fixtures ? 'testFixtures' : 'main'))
             }
@@ -256,7 +256,7 @@ def manifestNames = { File manifest, String namespace ->
     if (!manifest.isFile()) {
         return []
     }
-    def text = manifest.text
+    def text = manifest.getText('UTF-8')
     def pkg = namespace ?: ((text =~ /\bpackage\s*=\s*["']([^"']+)["']/).with { it.find() ? it.group(1) : '' })
     def names = []
     def attribute = /android:(name|backupAgent|targetActivity|manageSpaceActivity|parentActivityName|appComponentFactory)\s*=\s*["']([^"']+)["']/
@@ -296,7 +296,7 @@ def modelSpec = { Project project ->
             model.jdkVersion = language.asInt()
             model.jdkHome = launcher.metadata.installationPath.asFile.canonicalPath
         }
-    } catch (Throwable ignored) {
+    } catch (Exception ignored) {
     }
     def spec = [model: model, units: []]
     // When kotachi does not read it from source (another target, or left out with --exclude), the modules
@@ -338,7 +338,7 @@ def modelSpec = { Project project ->
     try {
         def wrapper = kotlin.getClass().classLoader.loadClass('org.jetbrains.kotlin.gradle.plugin.KotlinPluginWrapperKt')
         model.kotlinVersion = wrapper.getMethod('getKotlinPluginVersion', Project).invoke(null, project)
-    } catch (Throwable ignored) {
+    } catch (Exception ignored) {
         model.kotlinVersion = kotlin.hasProperty('coreLibrariesVersion') ? kotlin.coreLibrariesVersion : null
     }
     def isLibrary = libraryPlugins.any { project.pluginManager.hasPlugin(it) }
@@ -346,7 +346,7 @@ def modelSpec = { Project project ->
         if (kotlin.explicitApi != null) {
             isLibrary = true
         }
-    } catch (Throwable ignored) {
+    } catch (Exception ignored) {
     }
     def appliedCompilerPlugins = compilerPluginOf.findAll { id, plugin -> project.pluginManager.hasPlugin(id) }.collect { id, plugin -> plugin }
     def mainClasses = new TreeSet()
@@ -355,14 +355,14 @@ def modelSpec = { Project project ->
         if (application != null && application.mainClass.orNull != null) {
             mainClasses << application.mainClass.get()
         }
-    } catch (Throwable ignored) {
+    } catch (Exception ignored) {
     }
     try {
         def springBoot = project.extensions.findByName('springBoot')
         if (springBoot != null && springBoot.mainClass.orNull != null) {
             mainClasses << springBoot.mainClass.get()
         }
-    } catch (Throwable ignored) {
+    } catch (Exception ignored) {
     }
     try {
         def jarTask = project.tasks.findByName('jar')
@@ -370,7 +370,7 @@ def modelSpec = { Project project ->
         if (mc != null && !mc.toString().isBlank()) {
             mainClasses << mc.toString()
         }
-    } catch (Throwable ignored) {
+    } catch (Exception ignored) {
     }
     mainClasses = mainClasses.toList()
     def javaSourceSets = project.extensions.findByName('sourceSets')
@@ -396,7 +396,7 @@ def modelSpec = { Project project ->
     }
 
     kotlinCompilations(project).each { compilation ->
-        def sourceSetName = android ? androidSourceSetOf(variant, compilation.name) :
+        def sourceSetName = android ? (variant != null ? androidSourceSetOf(variant, compilation.name) : null) :
             androidLibraryTarget ? androidLibrarySourceSetOf(compilation.name) : compilation.name
         if (sourceSetName == null) {
             return
@@ -427,7 +427,7 @@ def modelSpec = { Project project ->
                 declared.addAll(ss.java.srcDirs)
                 try {
                     declared.addAll(ss.kotlin.srcDirs)
-                } catch (Throwable ignored) {
+                } catch (Exception ignored) {
                 }
                 resourceDirs.addAll(ss.res.srcDirs)
                 resourceDirs.addAll(ss.resources.srcDirs)
@@ -472,7 +472,7 @@ def modelSpec = { Project project ->
 
         def configuration = project.configurations.getByName(compilation.compileDependencyConfigurationName)
         lazy.classpath = classpathSpec(project, configuration, javaSourceSet, sourceSetName, android || androidLibraryTarget)
-        if (android) {
+        if (android && variant != null) {
             // The platform and this module's R classes; kotachi adds those of the Android modules it depends on.
             lazy.boot = project.extensions.getByName('androidComponents').sdkComponents.bootClasspath
             def rTasks = [rTaskOf(project, variant)]
@@ -484,10 +484,10 @@ def modelSpec = { Project project ->
         def associates = new TreeSet()
         try {
             compilation.allAssociatedCompilations.each { associates << it.name }
-        } catch (Throwable ignored) {
+        } catch (Exception ignored) {
             try {
                 compilation.associatedCompilations.each { associates << it.name }
-            } catch (Throwable ignored2) {
+            } catch (Exception ignored2) {
             }
         }
         if (android) {
@@ -499,7 +499,7 @@ def modelSpec = { Project project ->
         // `friendPaths` naming another project's classes grants its internals (`-Xfriend-paths`).
         try {
             lazy.friendPaths = compileTask.friendPaths
-        } catch (Throwable ignored) {
+        } catch (Exception ignored) {
         }
 
         def options = compileTask.compilerOptions
@@ -507,7 +507,7 @@ def modelSpec = { Project project ->
         unit.apiVersion = options.apiVersion.orNull?.version
         try {
             unit.jvmTarget = options.jvmTarget.orNull?.target
-        } catch (Throwable ignored) {
+        } catch (Exception ignored) {
             unit.jvmTarget = null
         }
         unit.optIns = (options.optIn.getOrElse([]) as List).sort(false)
@@ -521,7 +521,7 @@ def modelSpec = { Project project ->
                     subpluginOptions.each { option -> pluginOptions << (id + ':' + option.key + '=' + option.value) }
                 }
             }
-        } catch (Throwable ignored) {
+        } catch (Exception ignored) {
         }
         if (multiplatform) {
             // The Kotlin Gradle plugin passes it to multiplatform compilations itself.
@@ -561,7 +561,7 @@ def writeModel = { Map spec, File out ->
                         otherClassesDirs << p
                     }
                 }
-            } catch (Throwable ignored) {
+            } catch (Exception ignored) {
             }
         }
         unit.otherClassesDirs = otherClassesDirs.toList()
@@ -577,7 +577,7 @@ def writeModel = { Map spec, File out ->
             def inactive = lazy.declaredDirs.findAll { it.isDirectory() && !active.contains(it.canonicalPath) } as TreeSet
             unit.inactiveDirs = inactive.collect { it.canonicalPath }.sort(false)
             def names = lazy.manifests.collectMany { manifest, namespace -> manifestNames(manifest, namespace) } + lazy.extraNames
-            unit.referencedNames = names.unique().sort(false)
+            unit.referencedNames = names.unique(false).sort(false)
             unit.rJars = lazy.rJars.collect { it.canonicalPath }
         }
         if (lazy.boot != null) {
@@ -601,13 +601,13 @@ def writeModel = { Map spec, File out ->
         unit.friends = lazy.associates.collect { unitPath(lazy.projectPath, it) }.sort(false)
         try {
             unit.friendPaths = (lazy.friendPaths?.files ?: []).collect { it.canonicalPath }.sort(false)
-        } catch (Throwable ignored) {
+        } catch (Exception ignored) {
             unit.friendPaths = []
         }
         unit
     }
     out.parentFile.mkdirs()
-    out.text = JsonOutput.toJson(model)
+    out.setText(JsonOutput.toJson(model), 'UTF-8')
 }
 
 def configureProject = { Project project ->
@@ -650,6 +650,9 @@ def configureProject = { Project project ->
                 return []
             }
             def variant = hasAndroidVariants(project) ? androidVariant(project) : null
+            if (hasAndroidVariants(project) && variant == null) {
+                return []
+            }
             target.compilations.toList().findAll { variant == null || androidSourceSetOf(variant, it.name) != null }
                 .collect { it.compileTaskProvider.get().sources }
         })
@@ -669,6 +672,9 @@ def configureProject = { Project project ->
                 return []
             }
             def variant = androidVariant(project)
+            if (variant == null) {
+                return []
+            }
             def compilations = kotlinCompilations(project).toList().findAll { androidSourceSetOf(variant, it.name) != null }
             // A file collection keeps the providers' producer tasks as dependencies.
             [project.files(compilations.collectMany { androidSourcesOf(project)[it.name] ?: [] })] +

@@ -2,7 +2,6 @@ package io.pfaulabs.kotachi.rules
 
 import io.pfaulabs.kotachi.semantic.Pos
 import io.pfaulabs.kotachi.semantic.Ref
-import io.pfaulabs.kotachi.semantic.RefKind
 import java.util.TreeMap
 import java.util.TreeSet
 
@@ -11,7 +10,7 @@ import java.util.TreeSet
  * (imports alone do not count). Gradle already forbids cycles between modules, so within a
  * module the package is the unit whose layering can rot.
  */
-object PackageCycle : Rule {
+internal object PackageCycle : Rule {
     private const val SHOWN_EDGES = 6
 
     override val meta = RuleMeta(
@@ -25,64 +24,88 @@ object PackageCycle : Rule {
 
     override fun check(program: Program): List<Finding> {
         val findings = ArrayList<Finding>()
-        // unit -> package -> package -> the first reference that makes the edge
-        val edges = TreeMap<String, TreeMap<String, TreeMap<String, Ref>>>()
-        for (ref in program.facts.refs) {
-            if (ref.kind == RefKind.IMPORT || ref.from == null || program.isTestRef(ref) || "generated" in ref.flags) {
-                continue
-            }
-
-            val from = program.decls[ref.from] ?: continue
-            val to = program.decls[ref.to] ?: continue
-            if (from.unit != to.unit || program.isTest(from)) {
-                continue
-            }
-
-            val a = program.files[from.pos.file]?.packageName ?: continue
-            val b = program.files[to.pos.file]?.packageName ?: continue
-            if (a == b) {
-                continue
-            }
-
-            edges.getOrPut(from.unit) { TreeMap() }.getOrPut(a) { TreeMap() }.merge(b, ref) { old, new ->
-                minOf(old, new)
-            }
-        }
-
-        for ((unit, graph) in edges) {
+        for ((unit, graph) in buildPackageGraphs(program)) {
             for (component in stronglyConnected(graph)) {
                 if (component.size < 2) {
                     continue
                 }
 
-                val inside = component.toSortedSet()
-                val shown = inside
-                    .flatMap { a ->
-                        graph[a].orEmpty().filterKeys { it in inside }.map { (b, ref) -> Triple(a, b, ref) }
-                    }
-                    .sortedBy { it.third.pos }
-                val first = shown.first()
-                val edgeLines = shown.take(SHOWN_EDGES).map { (a, b, ref) ->
-                    val target = program.decls[ref.to]?.fqName ?: ref.to.substringAfterLast('|')
-                    "`$a` -> `$b`: `$target` used at ${ref.pos}"
-                }
-                val hidden = shown.size - SHOWN_EDGES
-                val more = if (hidden > 0) listOf("and $hidden more edges") else emptyList()
-                findings += Finding(
-                    rule = meta,
-                    key = "cycle|$unit|${inside.joinToString(",")}",
-                    message = "packages ${inside.joinToString(", ") { "`$it`" }} depend on each other in a cycle",
-                    pos = first.third.pos,
-                    evidence = edgeLines + more,
-                    fix = meta.fix,
-                    legitIf = "the packages are one component split across subpackages on purpose; " +
-                        "then add `// kotachi-ignore[package-cycle]: <why>` above line ${first.third.pos.line} " +
-                        "of `${first.third.pos.file}`",
-                )
+                findings += cycleFinding(program, unit, graph, component)
             }
         }
 
         return findings
+    }
+
+    private data class PackageEdge(val unit: String, val fromPackage: String, val toPackage: String)
+
+    /** unit -> package -> package -> the first reference that makes the edge. */
+    private fun buildPackageGraphs(program: Program): Map<String, Map<String, Map<String, Ref>>> {
+        val edges = TreeMap<String, TreeMap<String, TreeMap<String, Ref>>>()
+        for (ref in program.facts.refs) {
+            val edge = packageEdge(program, ref) ?: continue
+            edges.getOrPut(edge.unit) { TreeMap() }
+                .getOrPut(edge.fromPackage) { TreeMap() }
+                .merge(edge.toPackage, ref) { old, new -> minOf(old, new) }
+        }
+
+        return edges
+    }
+
+    private fun packageEdge(program: Program, ref: Ref): PackageEdge? {
+        if (!isProductionPackageRef(program, ref)) {
+            return null
+        }
+
+        val from = program.decls[ref.from] ?: return null
+        val to = program.decls[ref.to] ?: return null
+        if (from.unit != to.unit || program.isTest(from)) {
+            return null
+        }
+
+        val a = program.files[from.pos.file]?.packageName ?: return null
+        val b = program.files[to.pos.file]?.packageName ?: return null
+        return if (a == b) null else PackageEdge(from.unit, a, b)
+    }
+
+    private fun isProductionPackageRef(program: Program, ref: Ref): Boolean {
+        if (!program.isUse(ref) || ref.from == null) {
+            return false
+        }
+
+        return !program.isTestRef(ref) && "generated" !in ref.flags
+    }
+
+    private fun cycleFinding(
+        program: Program,
+        unit: String,
+        graph: Map<String, Map<String, Ref>>,
+        component: List<String>,
+    ): Finding {
+        val inside = component.toSortedSet()
+        val shown = inside
+            .flatMap { a ->
+                graph[a].orEmpty().filterKeys { it in inside }.map { (b, ref) -> Triple(a, b, ref) }
+            }
+            .sortedBy { it.third.pos }
+        val first = shown.first()
+        val edgeLines = shown.take(SHOWN_EDGES).map { (a, b, ref) ->
+            val target = program.decls[ref.to]?.fqName ?: ref.to.substringAfterLast('|')
+            "`$a` -> `$b`: `$target` used at ${ref.pos}"
+        }
+        val hidden = shown.size - SHOWN_EDGES
+        val more = if (hidden > 0) listOf("and $hidden more edges") else emptyList()
+        return Finding(
+            rule = meta,
+            key = "cycle|$unit|${inside.joinToString(",")}",
+            message = "packages ${inside.joinToString(", ") { "`$it`" }} depend on each other in a cycle",
+            pos = first.third.pos,
+            evidence = edgeLines + more,
+            fix = meta.fix,
+            legitIf = "the packages are one component split across subpackages on purpose; " +
+                "then add `// kotachi-ignore[package-cycle]: <why>` above line ${first.third.pos.line} " +
+                "of `${first.third.pos.file}`",
+        )
     }
 
     /** Tarjan's algorithm over sorted maps: components come out in a fixed order. */
@@ -135,8 +158,8 @@ object PackageCycle : Rule {
 }
 
 /** Production Kotlin files with more lines of code than a reader can hold. */
-object LongFile : Rule {
-    const val LIMIT = 800
+internal object LongFile : Rule {
+    private const val LIMIT = 800
 
     override val meta = RuleMeta(
         name = "long-file",
@@ -149,15 +172,15 @@ object LongFile : Rule {
     )
 
     override fun check(program: Program): List<Finding> = program.files.values
-        .filter { it.codeLines > LIMIT && !it.isGenerated && program.units[it.unit]?.isTest == false }
+        .filter { it.codeLines > LIMIT && program.isProduction(it) }
         .map { file ->
-            val decls = program.decls.values.filter { it.pos.file == file.path && it.parent == null }
+            val topLevelCount = program.decls.values.count { it.pos.file == file.path && it.parent == null }
             Finding(
                 rule = meta,
                 key = "file|${file.path}",
                 message = "`${file.path.substringAfterLast('/')}` has ${file.codeLines} lines of code (limit $LIMIT)",
                 pos = Pos(file.path, 1, 1, 1, 1),
-                evidence = listOf("${plural(decls.size, "top-level declaration")} in this file"),
+                evidence = listOf("${plural(topLevelCount, "top-level declaration")} in this file"),
                 fix = meta.fix,
                 legitIf = "the file is one cohesive unit (a parser, a table of data); " +
                     "then add `// kotachi-ignore-file[long-file]: <why>`",
@@ -169,10 +192,9 @@ object LongFile : Rule {
  * Directories that hold too many production Kotlin files directly: a flat pile instead of
  * packages. Only files count, so directories that group modules (a monorepo root) never do.
  */
-object WideDirectory : Rule {
+internal object WideDirectory : Rule {
     private const val SHOWN_FILES = 5
-
-    const val LIMIT = 30
+    private const val LIMIT = 30
 
     override val meta = RuleMeta(
         name = "wide-directory",
@@ -187,7 +209,7 @@ object WideDirectory : Rule {
     override fun check(program: Program): List<Finding> {
         val byDirectory = TreeMap<String, MutableList<String>>()
         for (file in program.files.values) {
-            if (file.isGenerated || program.units[file.unit]?.isTest != false) {
+            if (!program.isProduction(file)) {
                 continue
             }
 

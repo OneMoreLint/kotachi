@@ -3,14 +3,15 @@ package io.pfaulabs.kotachi.rules
 import io.pfaulabs.kotachi.semantic.Pos
 import io.pfaulabs.kotachi.semantic.RECEIVER_ARG
 import java.security.MessageDigest
+import java.util.HexFormat
 
-enum class Profile(val id: String, val description: String) {
+internal enum class Profile(val id: String, val description: String) {
     SLOP("slop", "the most precise AI-slop rules"),
     ARCHITECTURE("architecture", "package and file structure; disputable on idiomatic code"),
     EXPERIMENTAL("experimental", "rules still being tuned below the slop profile's precision bar"),
 }
 
-enum class Severity(val id: String, val sarifLevel: String) {
+internal enum class Severity(val id: String, val sarifLevel: String) {
     ERROR("error", "error"),
     WARNING("warning", "warning"),
 }
@@ -20,7 +21,7 @@ enum class Severity(val id: String, val sarifLevel: String) {
  * implementation is all a new rule needs: the CLI, `--help`, JSON, SARIF and the docs link
  * read from this table.
  */
-data class RuleMeta(
+internal data class RuleMeta(
     val name: String,
     val category: String,
     val profile: Profile,
@@ -36,9 +37,12 @@ data class RuleMeta(
     val suppression: String get() = "// kotachi-ignore[$name]: <reason>"
 }
 
-const val DOCS_BASE = "https://github.com/PfauLabs/kotachi/blob/main"
+private const val DOCS_BASE = "https://github.com/PfauLabs/kotachi/blob/main"
 
-data class Finding(
+/** 128 bits: collisions are out of reach for any realistic number of findings. */
+private const val FINGERPRINT_BYTES = 16
+
+internal data class Finding(
     val rule: RuleMeta,
     /** Stable identity of what is reported (a declaration key); the baseline fingerprint hashes it. */
     val key: String,
@@ -50,11 +54,14 @@ data class Finding(
     /** The change `kotachi fix` makes for it, or null when only a person can fix it. */
     val autofix: Autofix? = null,
 ) {
-    val fingerprint: String get() = fingerprint(rule.name, key)
+    val fingerprint: String by lazy {
+        val digest = MessageDigest.getInstance("SHA-256").digest("${rule.name}\u0000$key".toByteArray(Charsets.UTF_8))
+        HexFormat.of().formatHex(digest, 0, FINGERPRINT_BYTES)
+    }
 }
 
 /** A change `kotachi fix` can make by itself, described by the facts it acts on. */
-sealed interface Autofix {
+internal sealed interface Autofix {
     /** Delete these declarations, the comments above them and the imports of them. */
     data class Delete(val keys: List<String>) : Autofix
 
@@ -65,26 +72,18 @@ sealed interface Autofix {
     data class DeleteWriteOnly(val key: String) : Autofix
 }
 
-/** 128 bits: collisions are out of reach for any realistic number of findings. */
-private const val FINGERPRINT_BYTES = 16
-
-fun fingerprint(rule: String, key: String): String {
-    val digest = MessageDigest.getInstance("SHA-256").digest("$rule\u0000$key".toByteArray(Charsets.UTF_8))
-    return digest.take(FINGERPRINT_BYTES).joinToString("") { "%02x".format(it) }
-}
-
 /** Total order for diagnostics: rule, key, file, line, column, message. */
-val FINDING_ORDER: Comparator<Finding> =
+internal val FINDING_ORDER: Comparator<Finding> =
     compareBy<Finding>({ it.rule.name }, { it.key }, { it.pos.file }, { it.pos.line }, { it.pos.col }, { it.message })
 
-interface Rule {
+internal interface Rule {
     val meta: RuleMeta
 
     fun check(program: Program): List<Finding>
 }
 
 /** The rule table. Order here is the order `--help` lists them in. */
-val RULES: List<Rule> = listOf(
+internal val RULES: List<Rule> = listOf(
     UnwiredCode,
     OverwideContract,
     BlockingInAsync,
@@ -99,16 +98,24 @@ val RULES: List<Rule> = listOf(
 )
 
 /** `a, b, c, d and 3 more`: the first [max] items in the given order. */
-fun listed(items: List<String>, max: Int = 4): String {
+internal fun listed(items: List<String>, max: Int = 4): String {
     val more = if (items.size > max) " and ${items.size - max} more" else ""
     return items.take(max).joinToString(", ") + more
 }
 
-fun ruleNamed(name: String): Rule? = RULES.firstOrNull { it.meta.name == name }
+internal fun plural(count: Int, noun: String): String = if (count == 1) "1 $noun" else "$count ${pluralNoun(noun)}"
+
+private fun pluralNoun(noun: String): String = when {
+    noun.endsWith("y") && !noun.endsWith("ey") -> noun.dropLast(1) + "ies"
+    noun.endsWith("s") || noun.endsWith("sh") || noun.endsWith("ch") -> noun + "es"
+    else -> noun + "s"
+}
+
+internal fun ruleNamed(name: String): Rule? = RULES.firstOrNull { it.meta.name == name }
 
 /** A rule whose name was already validated against [RULES]. */
-fun ruleCalled(name: String): Rule = checkNotNull(ruleNamed(name)) { "rule `$name` was not validated" }
+internal fun ruleCalled(name: String): Rule = checkNotNull(ruleNamed(name)) { "rule `$name` was not validated" }
 
 /** `mockk` for `ext|io.mockk.mockk` and for `:test|fun|demo.mockk<T:kotlin.Any>()`: a key's simple name. */
-fun simpleName(key: String): String =
+internal fun simpleName(key: String): String =
     key.substringAfterLast('|').substringBefore('(').substringBefore('<').substringAfterLast('.')

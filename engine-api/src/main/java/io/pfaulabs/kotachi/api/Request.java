@@ -1,7 +1,10 @@
 package io.pfaulabs.kotachi.api;
 
 import java.io.Serializable;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
 
 /**
  * One {@code kotachiCheck} or {@code kotachiFix} run. The task's options, {@code profile} to {@code exclude}, are null when not
@@ -31,4 +34,17 @@ public record Request(
     String writeBaseline
 ) implements Serializable {
     private static final long serialVersionUID = 1L;
+
+    public Request {
+        Objects.requireNonNull(buildRoot, "buildRoot");
+        Objects.requireNonNull(modelDir, "modelDir");
+        only = copyList(only);
+        ignore = copyList(ignore);
+        exclude = copyList(exclude);
+    }
+
+    // Gradle 8's configuration cache cannot deserialize List.copyOf() (ImmutableCollections$ListN).
+    private static List<String> copyList(List<String> items) {
+        return items == null ? null : Collections.unmodifiableList(new ArrayList<>(items));
+    }
 }

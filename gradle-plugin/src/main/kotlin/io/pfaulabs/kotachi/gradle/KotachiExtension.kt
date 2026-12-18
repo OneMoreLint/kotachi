@@ -1,6 +1,7 @@
 package io.pfaulabs.kotachi.gradle
 
 import io.pfaulabs.kotachi.api.Configuration
+import org.gradle.api.GradleException
 import org.gradle.api.Named
 import org.gradle.api.NamedDomainObjectContainer
 import org.gradle.api.provider.ListProperty
@@ -44,10 +45,14 @@ abstract class KotachiExtension {
     internal fun toConfiguration(): Configuration? {
         val enabled = TreeMap<String, Boolean>()
         for (rule in rules) {
-            rule.enabled.orNull?.let { enabled[rule.name] = it }
+            val value = rule.enabled.orNull ?: throw GradleException(
+                "kotachi rule '${rule.name}' in settings must set `enabled = true` or `enabled = false`",
+            )
+            enabled[rule.name] = value
         }
 
         fun ListProperty<String>.given(): List<String>? = get().takeIf { it.isNotEmpty() }
+
         val configuration = Configuration(
             profile.orNull,
             only.given(),

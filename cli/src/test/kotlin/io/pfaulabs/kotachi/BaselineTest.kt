@@ -3,7 +3,8 @@ package io.pfaulabs.kotachi
 import io.pfaulabs.kotachi.rules.Finding
 import io.pfaulabs.kotachi.rules.UnwiredCode
 import io.pfaulabs.kotachi.semantic.Pos
-import java.nio.file.Files
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
 import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -21,41 +22,31 @@ class BaselineTest {
     )
 
     @Test
-    fun `round-trip matches findings across line shifts`() {
-        val dir = Files.createTempDirectory("kotachi-baseline-test-")
-        try {
-            val file = dir.resolve("kotachi-baseline.json")
-            val original = sampleFinding(line = 10)
-            Baseline.write(file, listOf(original))
+    fun `round-trip matches findings across line shifts`(@TempDir dir: Path) {
+        val file = dir.resolve("kotachi-baseline.json")
+        val original = sampleFinding(line = 10)
+        Baseline.write(file, listOf(original))
 
-            val accepted = Baseline.read(file)
-            val shifted = sampleFinding(line = 42)
-            assertEquals(setOf(shifted.fingerprint), accepted)
-        } finally {
-            dir.toFile().deleteRecursively()
-        }
+        val accepted = Baseline.read(file)
+        val shifted = sampleFinding(line = 42)
+        assertEquals(setOf(shifted.fingerprint), accepted)
     }
 
     @Test
-    fun `malformed baseline files fail with ToolError`() {
-        val dir = Files.createTempDirectory("kotachi-baseline-invalid-")
-        try {
-            val file = dir.resolve("bad.json")
-            val invalidPayloads = listOf(
-                "not json",
-                """{"version": 99, "findings": []}""",
-                """{"version": "1", "findings": []}""",
-                """{"version": 1, "findings": {}}""",
-                """{"version": 1, "findings": [{}]}""",
-                """{"version": 1, "findings": [{"fingerprint": null}]}""",
-                """{"version": 1, "findings": [{"fingerprint": []}]}""",
-            )
-            for (payload in invalidPayloads) {
-                file.writeText(payload)
-                assertFailsWith<ToolError>(payload) { Baseline.read(file) }
-            }
-        } finally {
-            dir.toFile().deleteRecursively()
+    fun `malformed baseline files fail with ToolError`(@TempDir dir: Path) {
+        val file = dir.resolve("bad.json")
+        val invalidPayloads = listOf(
+            "not json",
+            """{"version": 99, "findings": []}""",
+            """{"version": "1", "findings": []}""",
+            """{"version": 1, "findings": {}}""",
+            """{"version": 1, "findings": [{}]}""",
+            """{"version": 1, "findings": [{"fingerprint": null}]}""",
+            """{"version": 1, "findings": [{"fingerprint": []}]}""",
+        )
+        for (payload in invalidPayloads) {
+            file.writeText(payload)
+            assertFailsWith<ToolError>(payload) { Baseline.read(file) }
         }
     }
 }

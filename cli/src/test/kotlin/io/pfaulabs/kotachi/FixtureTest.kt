@@ -36,11 +36,19 @@ class FixtureTest {
     @TestFactory
     fun fixtures(): List<DynamicNode> = Fixtures.rules().map { rule ->
         val cases = rule.listDirectoryEntries().filter { it.isDirectory() && it.name != "variants" }.sorted()
+        val reported = rule.resolve("reported")
+        val baseReport = lazy {
+            val base = Fixtures.prepare(reported, "${rule.name}/reported")
+            base to Fixtures.report(base, rule.name)
+        }
         val nodes = ArrayList<DynamicNode>()
         for (case in cases) {
             nodes += DynamicTest.dynamicTest(case.name) {
-                val run = Fixtures.prepare(case, "${rule.name}/${case.name}")
-                val report = Fixtures.report(run, rule.name)
+                val report = if (case == reported) {
+                    baseReport.value.second
+                } else {
+                    Fixtures.report(Fixtures.prepare(case, "${rule.name}/${case.name}"), rule.name)
+                }
                 Fixtures.compare(case.resolve("expected.txt"), report)
             }
         }
@@ -49,12 +57,10 @@ class FixtureTest {
         if (variants.isDirectory()) {
             for (edit in variants.listDirectoryEntries("*.edit").sorted()) {
                 nodes += DynamicTest.dynamicTest("variants/${edit.name}") {
-                    val reported = rule.resolve("reported")
-                    val base = Fixtures.prepare(reported, "${rule.name}/reported")
-                    val baseReport = Fixtures.report(base, rule.name)
+                    val (base, report) = baseReport.value
                     val variant =
                         Fixtures.applyEdit(base, edit, "${rule.name}/variants/${edit.name.removeSuffix(".edit")}")
-                    val changes = Fixtures.changes(baseReport, Fixtures.report(variant, rule.name))
+                    val changes = Fixtures.changes(report, Fixtures.report(variant, rule.name))
                     if (changes.isEmpty()) {
                         fail("$edit: the edit changes no finding")
                     }
@@ -69,9 +75,9 @@ class FixtureTest {
 }
 
 /** A fixture copied to a scratch directory, with its build model loaded once. */
-data class FixtureRun(val dir: Path, val loaded: LoadedModel)
+internal data class FixtureRun(val dir: Path, val loaded: LoadedModel)
 
-object Fixtures {
+internal object Fixtures {
     val repoRoot: Path = Path.of(System.getProperty("kotachi.repoRoot") ?: error("kotachi.repoRoot is not set"))
     private val scratch: Path = Path.of(System.getProperty("kotachi.scratch") ?: error("kotachi.scratch is not set"))
     private val bless = System.getenv("KOTACHI_BLESS") == "1"
@@ -90,19 +96,19 @@ object Fixtures {
         dir.resolve("gradlew").toFile().setExecutable(true)
         copyTree(repoRoot.resolve("gradle/wrapper"), dir.resolve("gradle/wrapper")) { true }
         val config = Config.load(dir)
-        FixtureRun(dir, GradleModelLoader(dir, Progress(false)).load(config.exclude.orEmpty()))
+        FixtureRun(dir, GradleModelLoader(dir, silentProgress()).load(config.exclude.orEmpty()))
     }
 
     fun report(run: FixtureRun, rule: String): String {
         val config = Config.load(run.dir)
-        val analysis = analyze(run.loaded, config, listOf(rule), Progress(false))
+        val analysis = analyze(run.loaded, config, listOf(rule), silentProgress())
         val triaged = when (analysis) {
             is Analysis.Done -> analysis.triaged
             is Analysis.Failed -> fail("${run.dir}: ${analysis.report}")
         }
-        val outcome = Outcome(triaged.active, triaged.suppressed, 0, triaged.notes)
+        val report = CheckReport(triaged.active, triaged.suppressed, 0, triaged.notes)
 
-        return TextRenderer(SourceCache(Path.of(run.loaded.model.root)), color = false).render(outcome)
+        return TextRenderer(SourceCache(Path.of(run.loaded.model.root)), color = false).render(report)
     }
 
     fun compare(expected: Path, actual: String) {

@@ -1,6 +1,7 @@
 package io.pfaulabs.kotachi.api;
 
 import java.io.Serializable;
+import java.util.Objects;
 
 /**
  * What a run produced.
@@ -11,4 +12,9 @@ import java.io.Serializable;
  */
 public record Outcome(int exitCode, String report, String messages) implements Serializable {
     private static final long serialVersionUID = 1L;
+
+    public Outcome {
+        Objects.requireNonNull(report, "report");
+        Objects.requireNonNull(messages, "messages");
+    }
 }

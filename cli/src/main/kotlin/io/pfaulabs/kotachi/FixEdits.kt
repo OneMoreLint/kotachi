@@ -5,6 +5,8 @@ import io.pfaulabs.kotachi.rules.Finding
 import io.pfaulabs.kotachi.rules.Program
 import io.pfaulabs.kotachi.semantic.Decl
 import io.pfaulabs.kotachi.semantic.Extractor
+import io.pfaulabs.kotachi.semantic.NullWarning
+import io.pfaulabs.kotachi.semantic.NullWarnings
 import io.pfaulabs.kotachi.semantic.Pos
 import io.pfaulabs.kotachi.semantic.RECEIVER_ARG
 import io.pfaulabs.kotachi.semantic.RefKind
@@ -14,6 +16,8 @@ import java.util.TreeMap
 import java.util.TreeSet
 
 // The text edits `kotachi fix` makes, and the source files it makes them in.
+
+private const val BOM = '\uFEFF'
 
 /**
  * Replaces `[start, end)` of [file]'s text with [text]. [lines] marks a deletion of whole lines, after which
@@ -52,7 +56,7 @@ internal class Sources(private val root: Path) {
 
         val bytes = Files.readAllBytes(path)
         val decoded = String(bytes, Charsets.UTF_8)
-        val bom = decoded.startsWith('﻿')
+        val bom = decoded.startsWith(BOM)
         val text = if (bom) decoded.substring(1) else decoded
         Original(bytes, text.replace("\r\n", "\n").replace('\r', '\n'), text.contains("\r\n"), bom)
     }
@@ -75,7 +79,7 @@ internal class Sources(private val root: Path) {
 
                 else -> {
                     val lineEnds = if (original.crlf) wanted.replace("\n", "\r\n") else wanted
-                    Files.writeString(path, (if (original.bom) "﻿" else "") + lineEnds)
+                    Files.writeString(path, if (original.bom) "$BOM$lineEnds" else lineEnds)
                 }
             }
 
@@ -95,6 +99,9 @@ internal class Sources(private val root: Path) {
 internal class Lines(private val text: String) {
     private val starts: IntArray = Extractor.computeLineStarts(text)
 
+    /** Number of lines in the text (excluding the empty slot after a trailing newline). */
+    val count: Int get() = if (text.endsWith("\n")) starts.size - 1 else starts.size
+
     fun offset(line: Int, col: Int): Int =
         (starts[(line - 1).coerceIn(0, starts.size - 1)] + col - 1).coerceIn(0, text.length)
 
@@ -108,17 +115,30 @@ internal class Lines(private val text: String) {
     /** The start of the next line after [offset]'s, or the end of the text. */
     fun nextLineStart(offset: Int): Int = starts.getOrNull(lineOf(offset) + 1) ?: text.length
 
-    private fun lineOf(offset: Int): Int {
+    /** Zero-based line index of [offset]. */
+    fun lineOf(offset: Int): Int {
         val index = starts.binarySearch(offset)
         return if (index >= 0) index else -index - 2
     }
+
+    /** Start offset of zero-based line [index]. */
+    fun startOf(index: Int): Int = starts[index]
+
+    /** Exclusive end offset (including any trailing newline) of zero-based line [index]. */
+    fun endOf(index: Int): Int = starts.getOrNull(index + 1) ?: text.length
+
+    /** Text of zero-based line [index], without its trailing newline. */
+    fun lineText(index: Int): String = text.substring(startOf(index), endOf(index)).removeSuffix("\n")
 }
 
-/** Comment lines that mark a region of the file, not a declaration: they stay when the declaration below goes. */
-private val REGION_MARKER = Regex("""^//\s*(region|endregion|<editor-fold|</editor-fold)""")
+/** Comment lines that mark a region or file-level directive, not a declaration: they stay when it goes. */
+private val KEEP_COMMENT = Regex("""^//\s*(region|endregion|<editor-fold|</editor-fold|kotachi-ignore-file\b)""")
 
 /** What follows code on its last line and goes with it: spaces, a semicolon, a `//` comment. */
 private val LINE_TAIL = Regex("""^[ \t;]*(//.*)?$""")
+
+/** A plain string literal inside `@Suppress(...)` with no escapes, comments, or nested commas. */
+private val SIMPLE_STRING_LITERAL = Regex("""^"[^"\\]*"$""")
 
 /**
  * Turns findings and unused suppressions into [TextEdit]s, on the files as they are before the fix. A null
@@ -155,11 +175,13 @@ internal class Planner(private val program: Program, private val sources: Source
     /** The declarations, their nested members and the imports that name only what goes. */
     private fun delete(keys: List<String>): List<TextEdit>? {
         val gone = TreeSet<String>()
+
         fun addWithMembers(key: String) {
             if (gone.add(key)) {
                 program.children[key].orEmpty().forEach { addWithMembers(it) }
             }
         }
+
         keys.forEach { addWithMembers(it) }
 
         // An override of a deleted member goes with it, unless it also overrides a member that stays. Nothing
@@ -210,17 +232,17 @@ internal class Planner(private val program: Program, private val sources: Source
     private fun deleteDeclaration(decl: Decl): TextEdit? {
         val extent = decl.extent ?: return null
         val text = text(extent.file) ?: return null
-        val edit = deleteCode(extent.file, text, lines(extent.file) ?: return null, extent)
+        val lines = lines(extent.file) ?: return null
+        val edit = deleteCode(extent.file, text, lines, extent)
         if (!edit.lines) {
             return edit
         }
 
-        val lines = checkNotNull(lines(extent.file))
         var from = edit.start
         while (from > 0) {
             val above = lines.lineStart(from - 1)
             val comment = text.substring(above, from).trim()
-            if (!comment.startsWith("//") || REGION_MARKER.containsMatchIn(comment)) {
+            if (!comment.startsWith("//") || KEEP_COMMENT.containsMatchIn(comment)) {
                 break
             }
 
@@ -244,11 +266,10 @@ internal class Planner(private val program: Program, private val sources: Source
             return null
         }
 
-        val defaultPos = param.defaultPos
-        val nullDefault = defaultPos != null &&
-            text.substring(lines.start(defaultPos), lines.end(defaultPos)).trim() == "null" &&
-            text.substring(typeEnd, lines.start(defaultPos)).trim() == "="
-        val end = if (nullDefault) lines.end(checkNotNull(defaultPos)) else typeEnd
+        val end = param.defaultPos?.takeIf {
+            text.substring(lines.start(it), lines.end(it)).trim() == "null" &&
+                text.substring(typeEnd, lines.start(it)).trim() == "="
+        }?.let { lines.end(it) } ?: typeEnd
         return listOf(TextEdit(typePos.file, typeEnd - 1, end))
     }
 
@@ -259,8 +280,9 @@ internal class Planner(private val program: Program, private val sources: Source
         val edits = arrayListOf(deleteDeclaration(decl) ?: return null)
         for (write in program.writes(decl)) {
             val statement = write.statement ?: return null
+            val text = text(statement.file) ?: return null
             val lines = lines(statement.file) ?: return null
-            edits += deleteCode(statement.file, checkNotNull(text(statement.file)), lines, statement)
+            edits += deleteCode(statement.file, text, lines, statement)
         }
 
         return edits
@@ -280,14 +302,15 @@ internal class Planner(private val program: Program, private val sources: Source
             return null
         }
 
-        val arguments = annotation.substring(open + 1, annotation.length - 1).split(',').map { it.trim() }
-        if (arguments.any { '[' in it || '=' in it }) {
+        val rawItems = annotation.substring(open + 1, annotation.length - 1).split(',').map { it.trim() }
+        val arguments = if (rawItems.lastOrNull() == "") rawItems.dropLast(1) else rawItems
+        if (arguments.isEmpty() || arguments.any { !SIMPLE_STRING_LITERAL.matches(it) }) {
             return null
         }
 
         val quoted = ids.map { "\"$it\"" }.toSet()
-        val kept = arguments.filter { it.isNotEmpty() && it !in quoted }
-        if (kept.size == arguments.count { it.isNotEmpty() }) {
+        val kept = arguments.filter { it !in quoted }
+        if (kept.size == arguments.size) {
             return null
         }
 
@@ -297,6 +320,55 @@ internal class Planner(private val program: Program, private val sources: Source
 
         return listOf(TextEdit(pos.file, start, end, annotation.substring(0, open + 1) + kept.joinToString(", ") + ")"))
     }
+}
+
+/**
+ * The edit that resolves a warning: `?.` becomes `.`, `!!` or `?: fallback` goes, and so does an
+ * `if (x == null) ...` that can never run its branch.
+ */
+internal fun followUp(warning: NullWarning, text: String): TextEdit? {
+    val file = warning.pos.file
+    val lines = Lines(text)
+    val start = lines.start(warning.pos)
+    val end = lines.end(warning.pos)
+
+    fun within(token: String): Int? = text.indexOf(token, start).takeIf { it >= 0 && it + token.length <= end }
+
+    return when (warning.factory) {
+        NullWarnings.UNNECESSARY_SAFE_CALL -> within("?.")?.let { TextEdit(file, it, it + 2, ".") }
+
+        NullWarnings.UNNECESSARY_NOT_NULL_ASSERTION -> within("!!")?.let { TextEdit(file, it, it + 2) }
+
+        NullWarnings.SENSELESS_COMPARISON -> warning.guard?.let { deleteCode(file, text, lines, it) }
+
+        NullWarnings.USELESS_ELVIS, NullWarnings.USELESS_ELVIS_RIGHT_IS_NULL ->
+            deleteElvis(file, text, lines, start, end)
+
+        else -> null
+    }
+}
+
+/** `?: fallback`, the outer elvis in `[start, end)` and safe whitespace before it, to [end]. */
+private fun deleteElvis(file: String, text: String, lines: Lines, start: Int, end: Int): TextEdit? {
+    val elvis = KotlinScan.findOuterElvis(text, start, end) ?: return null
+    var from = elvis
+    while (from > 0 && (text[from - 1] == ' ' || text[from - 1] == '\t')) {
+        from--
+    }
+    while (from > 0 && text[from - 1] == '\n') {
+        val prevLine = text.substring(lines.lineStart(from - 1), from - 1)
+        if ("//" in prevLine) {
+            break
+        }
+
+        var back = from - 1
+        while (back > 0 && (text[back - 1] == ' ' || text[back - 1] == '\t')) {
+            back--
+        }
+        from = back
+    }
+
+    return TextEdit(file, from, end)
 }
 
 /** The line of the import at [pos], when it holds that import alone. */
@@ -322,12 +394,17 @@ internal fun deleteCode(file: String, text: String, lines: Lines, pos: Pos): Tex
     }
 
     fun space(at: Int) = text.getOrNull(at) == ' ' || text.getOrNull(at) == '\t'
+
     var from = start
     var to = end
     if (tail.isBlank()) {
-        while (from > lineStart && space(from - 1)) from--
+        while (from > lineStart && space(from - 1)) {
+            from--
+        }
     } else {
-        while (space(to)) to++
+        while (space(to)) {
+            to++
+        }
     }
 
     return TextEdit(file, from, to)
@@ -404,63 +481,48 @@ private fun tidyBlankLines(text: String, seams: Set<Int>): Edited {
         return Edited(text, emptyList())
     }
 
-    val lines = text.split('\n')
-    val starts = IntArray(lines.size)
-    for (i in 1 until lines.size) starts[i] = starts[i - 1] + lines[i - 1].length + 1
-    // A text that ends in a newline splits into an empty string after it, which is no line of its own.
-    val count = if (text.endsWith("\n")) lines.size - 1 else lines.size
-    val seamLines = seams.map { seam -> starts.indexOfLast { it <= seam } }.toSortedSet()
-    val deleted = needlessBlankLines(lines.subList(0, count), seamLines)
+    val lines = Lines(text)
+    val seamLines = seams.map { lines.lineOf(it) }.toSortedSet()
+    val deleted = needlessBlankLines(lines, seamLines)
     if (deleted.isEmpty()) {
         return Edited(text, emptyList())
     }
 
     val out = StringBuilder()
     val spans = ArrayList<Span>()
-    for (i in lines.indices) {
-        val end = if (i < lines.size - 1) starts[i] + lines[i].length + 1 else text.length
+    for (i in 0 until lines.count) {
+        val start = lines.startOf(i)
+        val end = lines.endOf(i)
         if (i in deleted) {
-            spans += Span(starts[i], end, 0)
+            spans += Span(start, end, 0)
         } else {
-            out.append(text, starts[i], end)
+            out.append(text, start, end)
         }
     }
 
     return Edited(out.toString(), listOf(spans))
 }
 
-/** The blank lines [tidyBlankLines] removes, by index into [lines]; a seam at `lines.size` is the end. */
-private fun needlessBlankLines(lines: List<String>, seamLines: Set<Int>): Set<Int> {
+/** The blank lines [tidyBlankLines] removes, by index into [lines]; a seam at `lines.count` is the end. */
+private fun needlessBlankLines(lines: Lines, seamLines: Set<Int>): Set<Int> {
     val deleted = TreeSet<Int>()
 
     /** The first line from [from] on, going by [step], that is not deleted. */
     fun kept(from: Int, step: Int): Int? =
-        generateSequence(from) { it + step }.takeWhile { it in lines.indices }.firstOrNull { it !in deleted }
+        generateSequence(from) { it + step }.takeWhile { it in 0 until lines.count }.firstOrNull { it !in deleted }
 
     for (seam in seamLines) {
         val above = kept(seam - 1, -1)
         val below = kept(seam, 1)
-        val previous = above?.let { lines[it].trim() }
-        val next = below?.let { lines[it].trim() }
+        val previous = above?.let { lines.lineText(it).trim() }
+        val next = below?.let { lines.lineText(it).trim() }
         val opens = previous.isNullOrEmpty() || previous.last() in "{("
         val closes = next == null || next.startsWith("}") || next.startsWith(")")
         when {
-            next != null && next.isEmpty() && opens -> deleted += checkNotNull(below)
-            previous != null && previous.isEmpty() && closes -> deleted += checkNotNull(above)
+            below != null && next == "" && opens -> deleted += below
+            above != null && previous == "" && closes -> deleted += above
         }
     }
 
     return deleted
 }
-
-/** Code left in a file once comments, the package, imports and file annotations are taken out. */
-private val NOT_CODE = Regex(
-    """/\*.*?\*/|//[^\n]*|^\s*(package|import)\s[^\n]*|^\s*@file:[^\n]*""",
-    setOf(
-        RegexOption.DOT_MATCHES_ALL,
-        RegexOption.MULTILINE,
-    ),
-)
-
-/** Whether a file has no code left, so it can go. */
-internal fun hasNoCode(text: String): Boolean = NOT_CODE.replace(text, "").isBlank()

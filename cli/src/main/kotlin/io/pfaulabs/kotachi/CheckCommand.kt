@@ -25,20 +25,20 @@ import java.io.PrintStream
 import java.nio.file.Path
 import kotlin.io.path.isDirectory
 
-fun run(args: List<String>, out: PrintStream, err: PrintStream = System.err): Int {
+internal fun run(args: List<String>, out: PrintStream, err: PrintStream = System.err): Int {
     // `kotachi <path>` is short for `kotachi check <path>`; bare `kotachi` prints the help.
-    val argv = when (args.firstOrNull()) {
+    val first = args.firstOrNull()
+    val isFix = first == "fix" || (first == "help" && args.getOrNull(1) == "fix")
+    val explicitSubcommand = first == "check" || first == "fix"
+    val argv = when (first) {
         null, "help" -> listOf("--help")
         "check", "fix" -> args.drop(1)
         else -> args
     }
-    val command = if (args.firstOrNull() == "fix") FixCommand() else CheckCommand()
+    val command: KotachiCommand = if (isFix) FixCommand(explicitSubcommand) else CheckCommand(explicitSubcommand)
     return try {
         command.parse(argv)
-        when (command) {
-            is FixCommand -> fix(command.options, command.fixing, out, err)
-            else -> check((command as CheckCommand).options, out, err)
-        }
+        command.execute(out, err)
     } catch (e: UsageError) {
         val message = e.formatMessage((e.context ?: command.currentContext).localization, ParameterFormatter.Plain)
         err.println("error: $message (try `kotachi --help`)")
@@ -53,14 +53,38 @@ fun run(args: List<String>, out: PrintStream, err: PrintStream = System.err): In
             err.println(text)
             EXIT_ERROR
         }
-    } catch (e: ToolError) {
-        err.println("error: ${e.message}")
-        EXIT_ERROR
+    }
+}
+
+/** Shared base for `kotachi check` and `kotachi fix`. */
+internal abstract class KotachiCommand(name: String, private val explicitSubcommand: Boolean) :
+    CoreCliktCommand(name = name) {
+    protected val path by argument(help = "a Gradle build root (default: the current directory)")
+        .path()
+        .default(Path.of("."))
+    protected val selection by Selection()
+
+    init {
+        versionOption(Version.current, names = setOf("-V", "--version")) { "kotachi $it" }
+    }
+
+    override fun run() = Unit
+
+    abstract fun execute(out: PrintStream, err: PrintStream): Int
+
+    protected fun requireDirectory() {
+        if (!path.isDirectory()) {
+            val message = when {
+                explicitSubcommand -> "not a directory: $path"
+                else -> "unknown command or path: $path (try `kotachi --help`)"
+            }
+            throw ToolError(message)
+        }
     }
 }
 
 /** The options `check` and `fix` share: the build and the rules to run. */
-private class Selection : OptionGroup() {
+internal class Selection : OptionGroup() {
     val profile by option(metavar = "<profile>", help = "rule profile (default: all)")
     val only by option(metavar = "<rule,...>", help = "run exactly these rules").commaList()
     val ignore by option(metavar = "<rule,...>", help = "skip these rules").commaList()
@@ -69,32 +93,17 @@ private class Selection : OptionGroup() {
     val baseline by option(metavar = "<file>", help = "hide findings recorded in a baseline file").path()
 }
 
-private fun CoreCliktCommand.buildRoot() = argument(help = "a Gradle build root (default: the current directory)")
-    .path()
-    .default(Path.of("."))
-
-private fun requireDirectory(path: Path) {
-    if (!path.isDirectory()) {
-        throw ToolError("unknown command or path: $path (try `kotachi --help`)")
-    }
-}
-
-/** Parses `kotachi fix`; the fixing itself runs after parsing, in [fix]. */
-private class FixCommand : CoreCliktCommand(name = "kotachi fix") {
-    lateinit var options: Options
-    lateinit var fixing: FixOptions
-
-    private val path by buildRoot()
-    private val selection by Selection()
+/** Parses `kotachi fix`; the fixing itself runs in [execute]. */
+private class FixCommand(explicitSubcommand: Boolean) : KotachiCommand("kotachi fix", explicitSubcommand) {
     private val dryRun by option("--dry-run", help = "report what would be fixed and put every file back").flag()
     private val allowDirty by option("--allow-dirty", help = "fix a work tree with uncommitted changes").flag()
 
     override fun help(context: Context) =
         "Make the changes the findings ask for where the change is mechanical, keeping only those that compile."
 
-    override fun run() {
-        requireDirectory(path)
-        options = Options(
+    override fun execute(out: PrintStream, err: PrintStream): Int {
+        requireDirectory()
+        val options = Options(
             path,
             profile = selection.profile,
             only = selection.only.given(),
@@ -102,33 +111,27 @@ private class FixCommand : CoreCliktCommand(name = "kotachi fix") {
             exclude = selection.exclude.given(),
             baseline = selection.baseline,
         )
-        fixing = FixOptions(dryRun = dryRun, allowDirty = allowDirty)
+        return fix(options, FixOptions(dryRun = dryRun, allowDirty = allowDirty), out, err)
     }
 }
 
-/** Parses `kotachi check`; the analysis itself runs after parsing, in [check]. */
-private class CheckCommand : CoreCliktCommand(name = "kotachi check") {
-    lateinit var options: Options
-
-    private val path by buildRoot()
-    private val format by option(help = "output format (default: text)").choice("text", "json", "sarif").default("text")
-    private val selection by Selection()
+/** Parses `kotachi check`; the analysis itself runs in [execute]. */
+private class CheckCommand(explicitSubcommand: Boolean) : KotachiCommand("kotachi check", explicitSubcommand) {
+    private val format by option(help = "output format (default: text)")
+        .choice(OutputFormat.entries.associateBy { it.cliName })
+        .default(OutputFormat.TEXT)
     private val color by option(help = "ANSI colors (default: auto; respects NO_COLOR)")
-        .choice("auto", "always", "never")
-        .default("auto")
+        .choice(ColorMode.entries.associateBy { it.cliName })
+        .default(ColorMode.AUTO)
     private val writeBaseline by option(metavar = "<file>", help = "record the current findings and exit 0").path()
-
-    init {
-        versionOption(Version.current, names = setOf("-V", "--version")) { "kotachi $it" }
-    }
 
     override fun help(context: Context) = "Deterministic whole-program Kotlin linter against AI slop."
 
     override fun helpEpilog(context: Context) = epilog()
 
-    override fun run() {
-        requireDirectory(path)
-        options = Options(
+    override fun execute(out: PrintStream, err: PrintStream): Int {
+        requireDirectory()
+        val options = Options(
             path,
             format,
             selection.profile,
@@ -139,6 +142,7 @@ private class CheckCommand : CoreCliktCommand(name = "kotachi check") {
             selection.baseline,
             writeBaseline,
         )
+        return check(options, out, err)
     }
 }
 

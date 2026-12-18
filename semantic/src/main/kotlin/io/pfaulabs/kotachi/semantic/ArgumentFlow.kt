@@ -16,21 +16,22 @@ import org.jetbrains.kotlin.psi.KtQualifiedExpression
 import org.jetbrains.kotlin.psi.KtTypeArgumentList
 import org.jetbrains.kotlin.psi.KtValueArgument
 import org.jetbrains.kotlin.psi.KtValueArgumentList
+import java.util.IdentityHashMap
+
+internal data class ArgFlow(val argOf: String?, val flowsInto: List<String>)
 
 /** The calls a reference's value flows into: [Ref.argOf] and [Ref.flowsInto]. */
-internal class ArgumentFlow(private val walker: FileWalker, private val frameBuilder: FrameBuilder) {
+internal class ArgumentFlow(private val symbolResolver: SymbolResolver) {
+    private val argumentCallCache = IdentityHashMap<KtElement, String>() // determinism: lookup only
+
     /** [Ref.argOf] and [Ref.flowsInto] of a reference of [kind] at [element]. */
-    fun KaSession.flowOf(
-        element: KtElement,
-        kind: RefKind,
-        external: Boolean,
-        isTest: Boolean,
-    ): Pair<String?, List<String>> {
-        val testExternalCall = external && kind == RefKind.CALL && isTest
-        val argOf = if (!external || testExternalCall) argumentOf(element, kind) else null
-        val flowsInto = if (testExternalCall) flowsInto(element) else emptyList()
-        return argOf to flowsInto
-    }
+    fun flowOf(session: KaSession, element: KtElement, kind: RefKind, external: Boolean, isTest: Boolean): ArgFlow =
+        with(session) {
+            val testExternalCall = external && kind == RefKind.CALL && isTest
+            val argOf = if (!external || testExternalCall) argumentOf(element, kind) else null
+            val flowsInto = if (testExternalCall) flowsInto(element) else emptyList()
+            ArgFlow(argOf, flowsInto)
+        }
 
     /**
      * The function whose argument contains [element], within the same declaration: the call
@@ -131,5 +132,5 @@ internal class ArgumentFlow(private val walker: FileWalker, private val frameBui
     }
 
     private fun KaSession.calleeKeyOf(call: KtElement): String? =
-        walker.argumentCallCache.getOrPut(call) { with(frameBuilder) { calleeKey(call) }.orEmpty() }.ifEmpty { null }
+        argumentCallCache.getOrPut(call) { symbolResolver.calleeKey(this, call).orEmpty() }.ifEmpty { null }
 }

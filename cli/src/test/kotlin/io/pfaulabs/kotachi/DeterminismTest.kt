@@ -23,14 +23,17 @@ class DeterminismTest {
                 run.loaded,
                 Config(),
                 RULES.map { it.meta.name },
-                Progress(false),
+                silentProgress(),
             )
-            val done = analysis as? Analysis.Done ?: fail((analysis as Analysis.Failed).report)
-            val outcome = Outcome(done.triaged.active, done.triaged.suppressed, 0, done.triaged.notes)
+            val done = when (analysis) {
+                is Analysis.Done -> analysis
+                is Analysis.Failed -> fail(analysis.report)
+            }
+            val report = CheckReport(done.triaged.active, done.triaged.suppressed, 0, done.triaged.notes)
             Triple(
                 json.encodeToString(ProgramFacts.serializer(), done.program.facts),
-                JsonRenderer.render(outcome),
-                TextRenderer(SourceCache(run.dir), color = false).render(outcome),
+                JsonRenderer.render(report),
+                TextRenderer(SourceCache(run.dir), color = false).render(report),
             )
         }
         assertEquals(runs[0].first, runs[1].first, "facts differ between clean runs")

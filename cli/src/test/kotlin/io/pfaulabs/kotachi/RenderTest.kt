@@ -11,6 +11,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 class RenderTest {
     private val finding = Finding(
@@ -23,7 +24,7 @@ class RenderTest {
         legitIf = "blocking dispatcher",
     )
 
-    private val outcome = Outcome(
+    private val report = CheckReport(
         findings = listOf(finding),
         suppressed = 2,
         baselined = 1,
@@ -32,7 +33,7 @@ class RenderTest {
 
     @Test
     fun `JsonRenderer emits schema-conforming finding and note fields`() {
-        val root = Json.parseToJsonElement(JsonRenderer.render(outcome)).jsonObject
+        val root = Json.parseToJsonElement(JsonRenderer.render(report)).jsonObject
         assertEquals(JSON_SCHEMA_VERSION, root.getValue("schema_version").jsonPrimitive.int)
         assertEquals(1, root.getValue("count").jsonPrimitive.int)
         assertEquals(2, root.getValue("suppressed").jsonPrimitive.int)
@@ -57,7 +58,7 @@ class RenderTest {
 
     @Test
     fun `SarifRenderer emits SARIF 2_1_0 with valid rule indices and fingerprints`() {
-        val root = Json.parseToJsonElement(SarifRenderer.render(outcome)).jsonObject
+        val root = Json.parseToJsonElement(SarifRenderer.render(report)).jsonObject
         assertEquals("2.1.0", root.getValue("version").jsonPrimitive.content)
 
         val run = root.getValue("runs").jsonArray.single().jsonObject
@@ -70,7 +71,7 @@ class RenderTest {
         val rule = rules[ruleIndex].jsonObject
         assertEquals("blocking-in-async", rule.getValue("id").jsonPrimitive.content)
         val help = rule.getValue("help").jsonObject.getValue("text").jsonPrimitive.content
-        assert("Suppress with `// kotachi-ignore[blocking-in-async]: <reason>`." in help) { help }
+        assertTrue("Suppress with `// kotachi-ignore[blocking-in-async]: <reason>`." in help, help)
         assertEquals(
             finding.fingerprint,
             result.getValue("partialFingerprints").jsonObject.getValue("kotachi/v1").jsonPrimitive.content,

@@ -48,6 +48,10 @@ class ConfigTest {
             """only = ["unwired-code"""",
             """exclude_paths = ["src/[unclosed/**"]""",
             "[other.table]\nenabled = true",
+            """
+                profile = "slop"
+                profile = "architecture"
+            """.trimIndent(),
         )
         for (bad in badConfigs) {
             assertFailsWith<ToolError>(bad) { parse(bad) }

@@ -6,6 +6,23 @@ All notable changes to `kotachi` are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `kotachi fix`: always restore modified files on disk when every candidate fix fails compilation, and replace
+  the empty-file regex with a Kotlin header scanner so code after `package`/`@file:` annotations or nested
+  block comments is never deleted.
+- `kotachiCheck`: reject invalid `--format` values with exit code 2 (matching `kotachi check`), avoid
+  invalidating the Gradle configuration cache on unrelated `kotachi.toml` edits, close replaced `URLClassLoader`
+  instances in the worker daemon, add HTTP download timeouts, clamp worker heap sizing, and fall back cleanly
+  when filesystems disallow `ATOMIC_MOVE`.
+- `semantic`: scope annotation/supertype caches per unit to avoid cross-module classpath poisoning, prevent
+  `expect` declarations from overwriting `actual` supertypes/overrides, fix `Ref.compareTo` total ordering,
+  guard Android variants without a `*Debug` variant in the Gradle init script, and use UTF-8 consistently
+  across child processes and model JSON I/O.
+- `rules`: keep `unwired-code` reachability roots immutable across analysis passes, cache `productionLive`
+  once per `Program`, fix package-less callee handling and `delay` matching in `time-in-test`, and preserve
+  multi-module duplicate-FQCN config interfaces in `inert-config-field`.
+
 ## [0.9.1] - 2026-12-17
 
 ### Fixed

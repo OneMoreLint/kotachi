@@ -23,12 +23,19 @@ import org.jetbrains.kotlin.psi.KtObjectDeclaration
 import org.jetbrains.kotlin.psi.KtSecondaryConstructor
 import org.jetbrains.kotlin.psi.KtStringTemplateExpression
 import org.jetbrains.kotlin.psi.psiUtil.getStrictParentOfType
+import java.util.IdentityHashMap
 import java.util.TreeSet
 
 /** Reads `@Suppress` annotations, `kotachi-ignore` directives and per-file metadata. */
-internal class DirectiveReader(private val walker: FileWalker) {
+internal class DirectiveReader(
+    private val sourceIndex: SourceIndex,
+    private val suppressions: MutableMap<String, Suppression>,
+) {
+    /** Maps visited annotation entries to their [Suppression.id], or `""` when checked and not a suppression. */
+    private val suppressionIdByEntry = IdentityHashMap<KtAnnotationEntry, String>() // determinism: lookup only
+
     fun buildFileFacts(file: KtFile, unitId: String, unit: UnitModel): FileFacts {
-        val path = walker.relPath(file)
+        val path = sourceIndex.relPath(file)
         return FileFacts(
             path = path,
             unit = unitId,
@@ -39,9 +46,16 @@ internal class DirectiveReader(private val walker: FileWalker) {
         )
     }
 
-    fun KaSession.suppression(entry: KtAnnotationEntry, scope: String) {
-        val classId = entry.typeReference?.type?.let { (it as? KaClassType)?.classId?.asFqNameString() }
+    fun recordSuppression(session: KaSession, entry: KtAnnotationEntry, scope: String) {
+        if (suppressionIdByEntry.containsKey(entry)) {
+            return
+        }
+
+        val classId = with(session) {
+            entry.typeReference?.type?.let { (it as? KaClassType)?.classId?.asFqNameString() }
+        }
         if (classId != "kotlin.Suppress" && classId != "java.lang.SuppressWarnings") {
+            suppressionIdByEntry[entry] = ""
             return
         }
 
@@ -49,18 +63,19 @@ internal class DirectiveReader(private val walker: FileWalker) {
             val expression = argument.getArgumentExpression() ?: return@flatMap emptyList()
             stringLiterals(expression)
         }
-        val at = walker.pos(entry)
+        val at = sourceIndex.pos(entry)
+        val id = at.toString()
         val annotatedOwner = entry.getStrictParentOfType<KtAnnotated>() ?: entry
         val target: PsiElement = if (scope == "file") entry.containingFile else annotatedOwner
-        walker.suppressions[at.toString()] =
-            Suppression(
-                at.toString(),
-                at,
-                ids.sorted(),
-                scope,
-                adjacentComment(entry, annotatedOwner),
-                walker.pos(target),
-            )
+        suppressions[id] = Suppression(
+            id,
+            at,
+            ids.sorted(),
+            scope,
+            adjacentComment(entry, annotatedOwner),
+            sourceIndex.pos(target),
+        )
+        suppressionIdByEntry[entry] = id
     }
 
     fun effectiveSuppressions(element: KtDeclaration): List<String> {
@@ -69,13 +84,13 @@ internal class DirectiveReader(private val walker: FileWalker) {
         while (p != null) {
             if (p is KtAnnotated) {
                 for (entry in p.annotationEntries) {
-                    walker.suppressions[walker.pos(entry).toString()]?.let { ids += it.id }
+                    suppressionIdByEntry[entry]?.takeIf { it.isNotEmpty() }?.let { ids += it }
                 }
             }
 
             if (p is KtFile) {
                 for (entry in p.fileAnnotationList?.annotationEntries.orEmpty()) {
-                    walker.suppressions[walker.pos(entry).toString()]?.let { ids += it.id }
+                    suppressionIdByEntry[entry]?.takeIf { it.isNotEmpty() }?.let { ids += it }
                 }
             }
 
@@ -99,7 +114,7 @@ internal class DirectiveReader(private val walker: FileWalker) {
                     val rules =
                         match.groupValues[2].split(',').map { it.trim() }.filter { it.isNotEmpty() }.sorted()
                     val reason = match.groupValues[3].trim().removeSuffix("*/").trim().takeIf { it.isNotEmpty() }
-                    val at = walker.pos(comment)
+                    val at = sourceIndex.pos(comment)
                     val (startLine, endLine) = if (scope == "line") directiveLines(comment, at) else 0 to 0
                     result += Directive(at, scope, rules, reason, startLine, endLine)
                 }
@@ -110,16 +125,16 @@ internal class DirectiveReader(private val walker: FileWalker) {
     }
 
     private fun directiveLines(comment: PsiComment, commentPos: Pos): Pair<Int, Int> {
-        if (PsiTreeUtil.prevCodeLeaf(comment)?.let { walker.pos(it).endLine == commentPos.line } == true) {
+        if (PsiTreeUtil.prevCodeLeaf(comment)?.let { sourceIndex.pos(it).endLine == commentPos.line } == true) {
             return commentPos.line to commentPos.line
         }
 
         val nextLeaf = PsiTreeUtil.nextCodeLeaf(comment) ?: return 0 to 0
-        val firstLine = walker.pos(nextLeaf).line
+        val firstLine = sourceIndex.pos(nextLeaf).line
         val annotated = PsiTreeUtil.getParentOfType(nextLeaf, KtAnnotatedExpression::class.java, false)
         val baseOffset = annotated?.baseExpression?.textRange?.startOffset ?: 0
         if (annotated != null && nextLeaf.textRange.startOffset < baseOffset) {
-            val baseLine = annotated.baseExpression?.let { walker.pos(it).line } ?: firstLine
+            val baseLine = annotated.baseExpression?.let { sourceIndex.pos(it).line } ?: firstLine
             return firstLine to maxOf(firstLine, baseLine)
         }
 
@@ -127,7 +142,7 @@ internal class DirectiveReader(private val walker: FileWalker) {
         if (decl != null) {
             val anchor = declarationHeaderAnchor(decl)
             if (nextLeaf.textRange.startOffset <= anchor.textRange.startOffset) {
-                return firstLine to maxOf(firstLine, walker.pos(anchor).endLine)
+                return firstLine to maxOf(firstLine, sourceIndex.pos(anchor).endLine)
             }
         }
 
@@ -135,7 +150,7 @@ internal class DirectiveReader(private val walker: FileWalker) {
     }
 
     private fun isGenerated(path: String, file: KtFile, unit: UnitModel): Boolean {
-        if (unit.generatedRoots.any { path.startsWith("$it/") }) {
+        if (unit.generatedRoots.any { root -> root.trimEnd('/').let { it.isNotEmpty() && path.startsWith("$it/") } }) {
             return true
         }
 
@@ -145,7 +160,7 @@ internal class DirectiveReader(private val walker: FileWalker) {
 
     /** Lines with at least one token that is not whitespace or a comment. */
     private fun codeLines(file: KtFile): Int {
-        val starts = walker.lineStartsOf(file)
+        val starts = sourceIndex.lineStartsOf(file)
         var lineIdx = 0
         var lastLine = -1
         var count = 0
@@ -217,24 +232,11 @@ private fun adjacentComment(entry: KtAnnotationEntry, annotatedOwner: PsiElement
 }
 
 /** The comment ending on the line above [element], with no blank line between. */
-private fun commentBefore(element: PsiElement): String? {
-    var sibling = element.prevSibling
-    while (sibling is PsiWhiteSpace && sibling.text.count { it == '\n' } <= 1) {
-        sibling = sibling.prevSibling
-    }
-
-    return (sibling as? PsiComment)?.let { cleanComment(it.text) }
-}
+private fun commentBefore(element: PsiElement): String? =
+    leadingComments(element).lastOrNull()?.let { cleanComment(it.text) }
 
 /** The comment after [element] on the same line. */
-private fun commentAfter(element: PsiElement): String? {
-    var sibling = element.nextSibling
-    while (sibling is PsiWhiteSpace && !sibling.text.contains('\n')) {
-        sibling = sibling.nextSibling
-    }
-
-    return (sibling as? PsiComment)?.let { cleanComment(it.text) }
-}
+private fun commentAfter(element: PsiElement): String? = trailingComment(element)?.let { cleanComment(it.text) }
 
 /** The PSI puts a comment written above a declaration or a statement inside it, before its annotations. */
 private fun leadingComment(element: PsiElement): String? {
